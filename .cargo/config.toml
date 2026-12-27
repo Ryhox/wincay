@@ -1,0 +1,5 @@
+# Builds without Visual Studio: Rust's LLVM toolchain with its own linker and MinGW libraries.
+# The older windows-gnu toolchain crashed at start-up here with import libraries made by llvm-dlltool.
+[target.x86_64-pc-windows-gnullvm]
+linker = "rust-lld"
+rustflags = ["-Clink-self-contained=yes"]

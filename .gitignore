@@ -1,0 +1,19 @@
+# Everything stays out unless it is listed here.
+/*
+!/.gitignore
+!/.cargo/
+!/Cargo.toml
+!/Cargo.lock
+!/README.md
+!/LICENSE
+!/CREDITS.md
+!/crates/
+!/docs/
+/docs/*
+!/docs/pictures/
+/docs/pictures/*
+!/docs/pictures/*.png
+!/docs/pictures/*.gif
+# Developer tools, only for the feature "probe".
+probe.rs
+camera.rs

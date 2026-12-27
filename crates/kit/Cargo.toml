@@ -1,0 +1,28 @@
+# What the taskbar cards and the settings app share: settings, drawing, motion, and the cards' faces.
+[package]
+name = "kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Takes pictures of our own windows for the developer modes. Never in a release.
+probe = ["windows/Graphics_Capture", "windows/Graphics_DirectX_Direct3D11", "windows/Win32_System_WinRT_Direct3D11", "windows/Win32_System_WinRT_Graphics_Capture"]
+
+[dependencies]
+claude = { path = "../claude" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-numerics.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Foundation", "Foundation_Numerics", "Graphics", "Graphics_DirectX", "Media", "Media_Control", "Storage_Streams",
+  "System", "UI", "UI_Composition",
+  "Win32_Foundation", "Win32_Devices_Display", "Win32_Globalization", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange",
+  "Win32_System_Registry", "Win32_System_WinRT", "Win32_System_WinRT_Composition", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+]

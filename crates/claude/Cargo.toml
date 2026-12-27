@@ -1,0 +1,17 @@
+# Everything we know about Claude Code sessions, without anything visible: what the hooks report, which session
+# needs the user most, how risky a request is, and the line between the hook program and the cards.
+[package]
+name = "claude"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# Keeps the order, because we also change a file that belongs to the user.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_System_Time"]

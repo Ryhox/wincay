@@ -1,0 +1,7 @@
+# Used while building: gives a program its name, its version and its manifest.
+[package]
+name = "stamp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
