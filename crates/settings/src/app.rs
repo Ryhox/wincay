@@ -199,7 +199,7 @@ impl App {
     fn turn(&mut self, soft: bool, had_picture: bool) -> Result<()> {
         self.close_field()?;
         (self.hover, self.down, self.focus, self.play, self.palette) = (None, None, None, None, None);
-        let open = self.sheet.as_ref().and_then(|s| s.more.as_ref()).is_some_and(|m| m.open);
+        let open: Vec<bool> = self.sheet.as_ref().filter(|s| s.page == self.page).map_or_else(Vec::new, |s| s.folds.iter().map(|f| f.open).collect());
         // The old cards have to go first, because the new ones take over their timers.
         self.sheet = None;
         self.view.Children()?.RemoveAll()?;
@@ -224,7 +224,7 @@ impl App {
         let mut sheet = match self.page {
             Page::Welcome => welcome::sheet(pen()?, &self.model, self.step.clone(), soft)?,
             Page::Overview => overview(pen()?, &self.model)?,
-            page => sheet::page(pen()?, page, &self.model, open)?,
+            page => sheet::page(pen()?, page, &self.model, &open)?,
         };
         self.spots = std::mem::take(&mut head.spots);
         for s in &mut self.spots { s.layer = Layer::Head; }
@@ -372,10 +372,22 @@ impl App {
     }
 
     fn apply(&mut self) -> Result<()> {
+        self.follow_rows()?;
         self.show_all()?;
         if self.store.is_none() { return Ok(()) }
         if self.told { self.newer = true } else { self.tell() }
         self.timer(T_SAVE, 400);
+        Ok(())
+    }
+
+    /// Some rows are only there while a setting asks for them. They slide in and out, like an "Advanced".
+    fn follow_rows(&mut self) -> Result<()> {
+        let mut changed = false;
+        for f in self.sheet.iter_mut().flat_map(|s| &mut s.folds) {
+            let more = f.when.is_none_or(|when| when(&self.model));
+            if more != f.more { f.more = more; f.set(&self.ui, f.open, true)?; changed = true; }
+        }
+        if changed { self.arrange(true)? }
         Ok(())
     }
 
@@ -425,14 +437,17 @@ impl App {
         match go {
             Go::To(page) => { self.query.clear(); if page == self.page { self.draw_nav()?; } self.go(page) }
             Go::Row(page, row) => self.find_row(page, row),
-            Go::More => {
-                let Some(m) = self.sheet.as_mut().and_then(|s| s.more.as_mut()) else { return Ok(()) };
-                let open = !m.open;
-                m.set(&self.ui, open, true)?;
+            Go::Advanced(n) => {
+                let button = (0..self.spots.len()).find(|&i| matches!(self.spots[i].act, Act::Go(Go::Advanced(m)) if m == n)).map(|i| self.on_sheet(i));
+                let Some((button, fold)) = button.zip(self.sheet.as_mut().and_then(|s| s.folds.get_mut(n))) else { return Ok(()) };
+                let (open, tall) = (!fold.open, fold.height);
+                fold.set(&self.ui, open, true)?;
                 let from = self.scroll;
                 self.arrange(true)?;
-                // Shows that something opened, without losing the button that closes it again.
-                if open { self.scroll_to(from + 160.0, true) } else { self.scroll_to(from, true) }
+                // As far as needed to see what opened, without losing the button that closes it again.
+                let seen = self.size.1 - self.place.top;
+                let down = if open { (button.y + button.h + tall - seen).min(button.y - 8.0).max(from) } else { from };
+                self.scroll_to(down, true)
             }
             Go::Colors(n) => self.open_palette(n),
             // The switch of the card stays as it is, because it is not a matter of taste.
@@ -464,6 +479,7 @@ impl App {
         let (keys, open) = (self.focus.is_some(), self.palette.as_ref().map(|p| p.number));
         self.close_palette()?;
         let Some((sheet, &(edge, row, dot))) = self.sheet.as_ref().and_then(|s| Some((s, s.edges.get(number)?))) else { return Ok(()) };
+        let dot = dot.moved(0.0, -sheet.shift(sheet.rows[row].after));
         if open == Some(number) { return Ok(()) }
         let pen = Pen::new(&self.ui, self.hwnd, &self.monitors, self.place.w)?;
         let (visual, spots, rect) = pen.palette("Colour of the edge", edge.colors, dot.x + dot.w + 8.0, dot.y + dot.h + 6.0)?;
@@ -499,8 +515,11 @@ impl App {
         self.query.clear();
         if page == self.page { self.draw_nav()?; } else { self.go(page)?; }
         let Some(s) = &mut self.sheet else { return Ok(()) };
-        let Some(&r) = s.rows.get(row) else { return Ok(()) };
-        if let Some(m) = &mut s.more && r.y >= s.height && !m.open { m.set(&self.ui, true, false)?; }
+        // A row that is left out leads to the choice before it, which brings it.
+        let row = if s.rows.get(row).is_some_and(|at| at.extra && at.inside.is_some_and(|i| !s.folds[i].more)) { row - 1 } else { row };
+        let Some(&at) = s.rows.get(row) else { return Ok(()) };
+        if let Some(i) = at.inside && !s.folds[i].open { s.folds[i].set(&self.ui, true, false)?; }
+        let Some(r) = s.lies(at) else { return Ok(()) };
         let mark = self.ui.plate(r.inset(4.0), 6.0, self.ui.theme.accent)?;
         mark.visual.SetOpacity(0.0)?;
         // Below the text, above the plate of the group.
@@ -529,7 +548,8 @@ impl App {
         self.set_focus(None)?;
         let i = match what { Typing::Search => 0, Typing::Spot(i) => i };
         let Some(s) = self.spots.get(i) else { return Ok(()) };
-        let (r, layer, name) = (s.rect, s.layer, s.name.clone());
+        let (layer, name) = (s.layer, s.name.clone());
+        let r = if layer == Layer::Sheet { self.on_sheet(i) } else { s.rect };
         let around = self.ui.group((0.0, 0.0))?;
         add(&around, &[&self.ui.plate(r, 4.0, self.ui.theme.input)?.visual])?;
         add(&around, &[&self.ui.plate(Rect::new(r.x + 2.0, r.y + r.h - 2.0, r.w - 4.0, 2.0), 1.0, self.ui.theme.accent)?.visual])?;
@@ -603,7 +623,7 @@ impl App {
                 self.close_field()?;
                 self.follow(f.row.map_or(Go::To(f.page), |r| Go::Row(f.page, r)))?;
                 // Straight to the setting itself.
-                let row = f.row.and_then(|r| self.sheet.as_ref()?.rows.get(r).copied());
+                let row = f.row.and_then(|r| Some(self.sheet.as_ref()?.rows.get(r)?.rect));
                 let first = |r: Rect| (0..self.spots.len()).find(|&i| self.useful(i) && self.spots[i].layer == Layer::Sheet && r.has(self.spots[i].rect.x, self.spots[i].rect.y));
                 if let Some(i) = row.and_then(first) { self.set_focus(Some(i))?; }
             }
@@ -623,11 +643,17 @@ impl App {
     /// Where a spot lies in the window right now.
     pub fn on_window(&self, i: usize) -> Rect {
         let s = &self.spots[i];
-        match s.layer { Layer::Nav => s.rect, Layer::Head => s.rect.moved(self.place.x, 0.0), Layer::Card => self.picture.card().moved(self.place.x, self.place.picture.unwrap_or(0.0)), Layer::Sheet => s.rect.moved(self.place.x, self.place.top - self.scroll) }
+        match s.layer { Layer::Nav => s.rect, Layer::Head => s.rect.moved(self.place.x, 0.0), Layer::Card => self.picture.card().moved(self.place.x, self.place.picture.unwrap_or(0.0)), Layer::Sheet => self.on_sheet(i).moved(self.place.x, self.place.top - self.scroll) }
     }
 
     /// Can be reached right now, by mouse or keyboard.
-    fn there(&self, i: usize) -> bool { !self.spots[i].more || self.sheet.as_ref().and_then(|s| s.more.as_ref()).is_some_and(|m| m.open) }
+    fn there(&self, i: usize) -> bool { self.sheet.as_ref().is_none_or(|s| s.shows(self.spots[i].inside, self.spots[i].extra)) }
+
+    /// Where a spot of the page lies on it right now.
+    fn on_sheet(&self, i: usize) -> Rect {
+        let s = &self.spots[i];
+        s.rect.moved(0.0, -self.sheet.as_ref().map_or(0.0, |p| p.shift(s.after)))
+    }
 
     /// What can be clicked at this place.
     fn hit(&self, x: f32, y: f32) -> Option<usize> { self.under(x, y).filter(|&i| self.spots[i].works() && self.spots[i].layer != Layer::Card) }
@@ -693,9 +719,9 @@ impl App {
     /// until another one comes.
     fn point_at(&mut self, x: f32, y: f32, on: Option<usize>) -> Result<()> {
         let Some(s) = &self.sheet else { return Ok(()) };
-        // Rows under "More" have a place even while they are closed.
+        // Rows that are closed away have no place.
         let palette = self.palette.as_ref().filter(|p| p.rect.has(x, y));
-        let row = || s.rows.iter().position(|r| r.has(x, y) && (r.y < s.height || s.more.as_ref().is_some_and(|m| m.open)));
+        let row = || s.rows.iter().position(|&at| s.lies(at).is_some_and(|r| r.has(x, y)));
         let Some(i) = palette.map(|p| p.row).or_else(row) else { return Ok(()) };
         let mut m = self.model.clone();
         let option = on.map(|i| &self.spots[i]).filter(|s| s.role == Role::Choice);
@@ -758,7 +784,7 @@ impl App {
         if let Some((_, ring)) = self.focus.take() && let Ok(p) = ring.visual.Parent() { p.Children()?.Remove(&ring.visual)?; }
         let Some(i) = to.filter(|&i| i < self.spots.len()) else { return Ok(()) };
         let layer = self.spots[i].layer;
-        let r = if layer == Layer::Card { self.picture.card().inset(4.0) } else { self.spots[i].rect };
+        let r = match layer { Layer::Card => self.picture.card().inset(4.0), Layer::Sheet => self.on_sheet(i), _ => self.spots[i].rect };
         let ring = self.ui.ring(r.inset(-3.0), 7.0, 2.0, self.ui.theme.text)?;
         add(&self.layer(layer), &[&ring.visual])?;
         self.focus = Some((i, ring));
@@ -893,7 +919,7 @@ impl App {
     /// Brings a spot into the middle of the page.
     #[cfg(feature = "probe")]
     pub fn scroll_near(&mut self, name: &str) -> Result<()> {
-        let y = self.spots.iter().find(|s| s.name == name).map_or(0.0, |s| s.rect.y);
+        let y = (0..self.spots.len()).find(|&i| self.spots[i].name == name).map_or(0.0, |i| self.on_sheet(i).y);
         self.scroll_to(y - 120.0, true)
     }
 
@@ -970,5 +996,5 @@ fn overview(mut pen: Pen, m: &Model) -> Result<Sheet> {
         pen.y += r.h + 8.0;
     }
     let end = pen.y + 8.0;
-    Ok(pen.finish(vec![], end, None))
+    Ok(pen.finish(Page::Overview, vec![], end))
 }

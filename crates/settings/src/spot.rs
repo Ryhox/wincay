@@ -33,7 +33,8 @@ pub enum Go {
     To(Page),
     /// A setting that was searched for.
     Row(Page, usize),
-    More,
+    /// Opens or closes the "Advanced" of a section.
+    Advanced(usize),
     /// Opens the colours for the edge of a state, or closes them.
     Colors(usize),
     ResetPage,
@@ -85,8 +86,12 @@ pub struct Spot {
     /// Arrow keys move inside a group, Tab from one group to the next.
     pub group: usize,
     pub rect: Rect,
-    /// Lies in the part under "More".
-    pub more: bool,
+    /// How many "Advanced" parts lie above it on the page. While they are closed it stands higher.
+    pub after: usize,
+    /// The "Advanced" part it lies in.
+    pub inside: Option<usize>,
+    /// Belongs to the rows there that are only shown while a setting asks for them.
+    pub extra: bool,
     pub get: Box<dyn Fn(&Model) -> State>,
     pub act: Act,
     pub face: Box<dyn Face>,
@@ -95,7 +100,7 @@ pub struct Spot {
 
 impl Spot {
     pub fn new(name: impl Into<String>, role: Role, layer: Layer, group: usize, rect: Rect, act: Act, face: impl Face + 'static) -> Self {
-        Self { name: name.into(), help: String::new(), role, layer, group, rect, more: false, get: Box::new(|_| State::Plain), act, face: Box::new(face), shown: None }
+        Self { name: name.into(), help: String::new(), role, layer, group, rect, after: 0, inside: None, extra: false, get: Box::new(|_| State::Plain), act, face: Box::new(face), shown: None }
     }
 
     pub fn state(mut self, get: impl Fn(&Model) -> State + 'static) -> Self { self.get = Box::new(get); self }

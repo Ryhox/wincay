@@ -70,7 +70,7 @@ pub struct Look {
 impl Look {
     pub fn music(s: &Settings, light: bool) -> Self {
         let plain = Self::plain(&s.form, light);
-        let album = match s.music.album { Album::Card => plain.inner_radius, Album::Round => ALBUM / 2.0, Album::Square => 0.0 };
+        let album = match s.music.album { Album::Card => plain.inner_radius, Album::Own => s.music.cover };
         let base = Self { background: s.music.background, color: s.music.color, album, ..plain };
         match s.music.background {
             Background::None => base,

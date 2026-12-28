@@ -3,9 +3,8 @@
 use crate::faces::Lock;
 use crate::model::Model;
 use crate::sheet::{Pen, Sheet, arrive};
-use crate::spot::{Act, Face, Feel, Go, Layer, Role, Spot, State};
+use crate::spot::{Act, Face, Feel, Go, Layer, Page, Role, Spot, State};
 use crate::ui::*;
-use kit::settings::STYLES;
 use kit::stack::Which;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -79,7 +78,7 @@ pub fn sheet(mut pen: Pen, m: &Model, step: Rc<Cell<Step>>, soft: bool) -> Resul
         let outer = std::mem::replace(&mut pen.to, inner);
         let first = pen.spots.len();
         (pen.w, pen.y) = (TILES, y);
-        pen.looks(Which::Music, &STYLES, m)?;
+        pen.styles(m)?;
         for s in &mut pen.spots[first..] { s.rect.x += (w - TILES) / 2.0; }
         add(&outer, &[&pen.to])?;
         (pen.to, pen.w) = (outer, w);
@@ -99,7 +98,7 @@ pub fn sheet(mut pen: Pen, m: &Model, step: Rc<Cell<Step>>, soft: bool) -> Resul
     })?;
     pen.to = all;
     let height = pen.y;
-    Ok(pen.finish(vec![], height, None))
+    Ok(pen.finish(Page::Welcome, vec![], height))
 }
 
 fn centred(pen: &Pen, on: &ContainerVisual, text: &str, font: kit::look::Font, y: f32, color: windows::UI::Color) -> Result<()> {

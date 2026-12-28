@@ -1,4 +1,4 @@
-//! A real card in small: in the finished looks and on the overview. It stands still and only shows how it looks.
+//! A real card in small: in the picture choices, on the welcome screen and on the overview. It stands still and only shows how it looks.
 use crate::model::Model;
 use crate::ui::*;
 use kit::settings::{Scroll, Settings};

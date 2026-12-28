@@ -16,9 +16,6 @@ const STRONG: Font = Font::new(Face::Small, 12.0, 16.0, true);
 const GAP: f32 = 8.0;
 const BAR: (f32, f32) = (32.0, 4.0);
 
-// Yellow 200 and red 400 of claude.ai's style sheet. Blue 400 is the default of `Claude::bars`.
-const YELLOW: Rgb = Rgb([0xFA, 0xB2, 0x19]);
-const RED: Rgb = Rgb([0xE3, 0x49, 0x48]);
 
 /// One limit, ready to be shown.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,8 +35,8 @@ fn entry(long: &'static str, short: &'static str, used: u8, c: &Claude) -> Entry
     let used = used.min(100);
     let left = c.count == Count::Left;
     let shown = if left { 100 - used } else { used };
-    // Red from half way between the first warning and the limit.
-    let tone = match used { 100 => RED, n if c.tight == 0 || n < c.tight => c.bars, n if n < (c.tight + 100) / 2 => YELLOW, _ => RED };
+    // The critical colour from half way between the first warning and the limit.
+    let tone = match used { 100 => c.critical, n if c.tight == 0 || n < c.tight => c.bars, n if n < (c.tight + 100) / 2 => c.warn, _ => c.critical };
     // In words, because a number alone is taken for what is used.
     Entry { long, short, percent: format!("{shown}%{}", if left { " left" } else { "" }), widest: if left { "100% left" } else { "100%" }, share: shown as f32 / 100.0, tone, alarm: tone != c.bars }
 }
@@ -115,8 +112,8 @@ mod tests {
     #[test]
     fn first_yellow_then_red() {
         let tone = |used, tight| { let c = Claude { tight, ..Default::default() }; entry("Session", "5 h", used, &c).tone };
-        let blue = Claude::default().bars;
-        for (used, tight, is) in [(79, 80, blue), (80, 80, YELLOW), (89, 80, YELLOW), (90, 80, RED), (100, 80, RED), (94, 90, YELLOW), (95, 90, RED), (99, 0, blue), (100, 0, RED)] {
+        let Claude { bars: blue, warn: yellow, critical: red, .. } = Claude::default();
+        for (used, tight, is) in [(79, 80, blue), (80, 80, yellow), (89, 80, yellow), (90, 80, red), (100, 80, red), (94, 90, yellow), (95, 90, red), (99, 0, blue), (100, 0, red)] {
             assert_eq!(tone(used, tight), is, "{used}% with the warning at {tight}");
         }
     }

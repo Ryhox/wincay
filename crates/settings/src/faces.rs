@@ -117,17 +117,18 @@ impl Face for OneOf {
         ui.spring(&self.hover.visual, h!("Opacity"), if on { 0.0 } else { plate(feel) }, FX_FAST)?;
         let mine = m.owner.get() == Some(self.number);
         if on && !mine {
+            m.plate.visual.SetOpacity(1.0)?;
             let (x, y, w) = self.at;
             if m.owner.replace(Some(self.number)).is_none() {
                 for what in [h!("Offset.X"), h!("Offset.Y"), h!("Size.X")] { m.plate.shape.StopAnimation(what)?; }
                 m.plate.shape.SetOffset(v2(x, y))?;
                 m.plate.shape.SetSize(v2(w, m.plate.shape.Size()?.y))?;
-                m.plate.visual.SetOpacity(1.0)?;
             } else {
                 for (what, to) in [(h!("Offset.X"), x), (h!("Offset.Y"), y), (h!("Size.X"), w)] { ui.spring(&m.plate.shape, what, to, GLIDE)?; }
             }
         } else if !on && mine {
-            // Another one takes over in the same moment, or none is chosen any more.
+            // Another one takes over in the same moment. A value set by hand is none of them, and nothing is marked.
+            m.plate.visual.SetOpacity(0.0)?;
             m.owner.set(Some(usize::MAX));
         }
         Ok(())

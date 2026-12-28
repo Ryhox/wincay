@@ -55,6 +55,8 @@ pub struct Music {
     pub color: Rgb,
     pub artist: bool,
     pub album: Album,
+    /// Corner radius of the cover, for `Album::Own`.
+    pub cover: f32,
     pub buttons: Buttons,
     pub scroll: Scroll,
     /// How fast long text scrolls, in DIP per second.
@@ -69,7 +71,7 @@ pub struct Music {
 impl Default for Music {
     fn default() -> Self {
         Self {
-            on: true, arrange: Arrange::Beside, background: Background::Cover, color: Rgb([0x2F, 0x4B, 0x45]), artist: true, album: Album::Card, buttons: Buttons::Small,
+            on: true, arrange: Arrange::Beside, background: Background::Cover, color: Rgb([0x2F, 0x4B, 0x45]), artist: true, album: Album::Card, cover: COVER.1, buttons: Buttons::Small,
             scroll: Scroll::Always, pace: 32.0, rest: 2.5, paused: 0, place: Place::default(),
         }
     }
@@ -85,6 +87,9 @@ pub struct Claude {
     pub color: Rgb,
     /// Colour of the plan usage, as long as it is not tight.
     pub bars: Rgb,
+    /// Colour of the plan usage when it gets tight, and when it is almost full.
+    pub warn: Rgb,
+    pub critical: Rgb,
     pub ground: Ground,
     /// For `Ground::Own`. Kept while another ground is chosen.
     pub back: Rgb,
@@ -92,7 +97,7 @@ pub struct Claude {
     pub count: Count,
     /// How the overview says when a limit starts over.
     pub reset: Reset,
-    /// From this percentage on the plan usage is yellow, and later red. 0: only red, when nothing is left.
+    /// From this percentage on the plan usage has the warning colour, and later the critical one. 0: only when nothing is left.
     pub tight: u8,
     /// The card says what Claude is doing, not only that it is.
     pub doing: bool,
@@ -110,7 +115,7 @@ pub struct Claude {
 impl Default for Claude {
     fn default() -> Self {
         Self {
-            on: false, meter: Meter::Bars, color: CLAY, bars: BLUE, ground: Ground::Grey, back: Rgb([0x2E, 0x3F, 0x57]), limit: Limit::Both, count: Count::Used, reset: Reset::Clock,
+            on: false, meter: Meter::Bars, color: CLAY, bars: BLUE, warn: YELLOW, critical: RED, ground: Ground::Grey, back: Rgb([0x2E, 0x3F, 0x57]), limit: Limit::Both, count: Count::Used, reset: Reset::Clock,
             tight: 80, doing: true, when: When::default(), edge: Edges::default(), idle: true, unknown: Unknown::Hold, live: false, place: Place::default(),
         }
     }
@@ -119,10 +124,15 @@ impl Default for Claude {
 const CLAY: Rgb = Rgb([0xD9, 0x77, 0x57]);
 /// Blue 400 of claude.ai's style sheet.
 const BLUE: Rgb = Rgb([0x39, 0x87, 0xE5]);
+/// Yellow 200 and red 400 of the same sheet.
+const YELLOW: Rgb = Rgb([0xFA, 0xB2, 0x19]);
+const RED: Rgb = Rgb([0xE3, 0x49, 0x48]);
 
 pub const ROUNDNESS: (f32, f32) = (0.0, 20.0);
 pub const LEAST: (f32, f32) = (120.0, 480.0);
 pub const WIDTH: (f32, f32) = (200.0, 480.0);
+/// Corner radius of the cover, up to a circle.
+pub const COVER: (f32, f32) = (0.0, crate::look::ALBUM / 2.0);
 pub const PACE: (f32, f32) = (16.0, 80.0);
 pub const REST: (f32, f32) = (0.0, 10.0);
 pub const PAUSED: [u32; 4] = [0, 1, 10, 30];
@@ -143,7 +153,9 @@ pub enum Arrange {
 #[serde(rename_all = "lowercase")]
 pub enum Album {
     /// They follow the corners of the card.
-    Card, Round, Square }
+    Card,
+    /// `Music::cover`.
+    Own }
 
 /// How the Claude card shows the plan usage.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -371,7 +383,8 @@ impl Settings {
     /// Reads a settings file. None if it is not JSON at all. A value that is missing, unknown or out of range
     /// costs only itself: everything else in the file still counts.
     pub fn parse(text: &str) -> Option<Self> {
-        let file: Value = serde_json::from_str(text).ok()?;
+        let mut file: Value = serde_json::from_str(text).ok()?;
+        old_cover(&mut file);
         let mut all = serde_json::to_value(Self::default()).ok()?;
         take(&mut all, &mut vec![], &file);
         Some(serde_json::from_value::<Self>(all).ok()?.within_limits())
@@ -381,12 +394,20 @@ impl Settings {
 
     fn within_limits(mut self) -> Self {
         let (f, m) = (&mut self.form, &mut self.music);
-        for (v, (min, max)) in [(&mut f.roundness, ROUNDNESS), (&mut f.width, WIDTH), (&mut f.least, LEAST), (&mut m.pace, PACE), (&mut m.rest, REST)] { *v = v.clamp(min, max); }
+        for (v, (min, max)) in [(&mut f.roundness, ROUNDNESS), (&mut f.width, WIDTH), (&mut f.least, LEAST), (&mut m.pace, PACE), (&mut m.rest, REST), (&mut m.cover, COVER)] { *v = v.clamp(min, max); }
         f.least = f.least.min(f.width);
         m.paused = m.paused.min(24 * 60);
         self.claude.tight = self.claude.tight.min(100);
         self
     }
+}
+
+/// The corners of the cover used to be "round" or "square". They keep their shape.
+fn old_cover(file: &mut Value) {
+    let Some(music) = file.get_mut("music").and_then(Value::as_object_mut) else { return };
+    let radius = match music.get("album").and_then(Value::as_str) { Some("round") => COVER.1, Some("square") => COVER.0, _ => return };
+    music.insert("album".into(), "own".into());
+    music.insert("cover".into(), radius.into());
 }
 
 /// Copies every value of the file that still gives valid settings.
@@ -404,43 +425,30 @@ fn take(all: &mut Value, path: &mut Vec<String>, from: &Value) {
     }
 }
 
-/// A finished look: an arrangement and corners. Everything else stays as the user has it.
-pub struct Finished { pub name: &'static str, put: fn(&mut Settings) }
+/// Three ready shapes for the corners.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Corners { Soft, Round, Square }
 
-impl Finished {
-    pub fn on(&self, s: &Settings) -> Settings { let mut s = s.clone(); (self.put)(&mut s); s }
-    pub fn is(&self, s: &Settings) -> bool { self.on(s) == *s }
+impl Corners {
+    pub const ALL: [Self; 3] = [Self::Soft, Self::Round, Self::Square];
+    pub fn roundness(self) -> f32 { match self { Self::Soft => 10.0, Self::Round => 20.0, Self::Square => 4.0 } }
+    /// The album cover that goes with them: how its corners are chosen, and their radius if by hand.
+    pub fn album(self) -> (Album, f32) { match self { Self::Soft => (Album::Card, COVER.1), Self::Round => (Album::Own, COVER.1), Self::Square => (Album::Own, COVER.0) } }
 }
 
-const SOFT: f32 = 10.0;
-const ROUND: f32 = 20.0;
-const SQUARE: f32 = 4.0;
+impl Settings {
+    /// Ready corners are part of our own style. `cover`: the album cover changes with them.
+    pub fn set_corners(&mut self, c: Corners, cover: bool) {
+        (self.form.kind, self.form.roundness) = (Kind::Own, c.roundness());
+        if cover { (self.music.album, self.music.cover) = c.album(); }
+    }
 
-fn corners(s: &mut Settings, roundness: f32) { (s.form.kind, s.form.roundness) = (Kind::Own, roundness); }
-fn music(s: &mut Settings, arrange: Arrange, roundness: f32, album: Album) { corners(s, roundness); (s.music.arrange, s.music.album) = (arrange, album); }
-fn claude(s: &mut Settings, meter: Meter, roundness: f32) { corners(s, roundness); s.claude.meter = meter; }
-
-/// All cards share their corners, so looks in the same place of both lists have the same ones.
-pub const MUSIC: [Finished; 6] = [
-    Finished { name: "Right, soft", put: |s| music(s, Arrange::Beside, SOFT, Album::Card) },
-    Finished { name: "Right, round", put: |s| music(s, Arrange::Beside, ROUND, Album::Round) },
-    Finished { name: "Right, square", put: |s| music(s, Arrange::Beside, SQUARE, Album::Square) },
-    Finished { name: "Below, soft", put: |s| music(s, Arrange::Below, SOFT, Album::Card) },
-    Finished { name: "Below, round", put: |s| music(s, Arrange::Below, ROUND, Album::Round) },
-    Finished { name: "Below, square", put: |s| music(s, Arrange::Below, SQUARE, Album::Square) },
-];
-
-pub const CLAUDE: [Finished; 6] = [
-    Finished { name: "Bars, soft", put: |s| claude(s, Meter::Bars, SOFT) },
-    Finished { name: "Bars, round", put: |s| claude(s, Meter::Bars, ROUND) },
-    Finished { name: "Bars, square", put: |s| claude(s, Meter::Bars, SQUARE) },
-    Finished { name: "Rings, soft", put: |s| claude(s, Meter::Rings, SOFT) },
-    Finished { name: "Rings, round", put: |s| claude(s, Meter::Rings, ROUND) },
-    Finished { name: "Rings, square", put: |s| claude(s, Meter::Rings, SQUARE) },
-];
-
-/// The first choice there is.
-pub const STYLES: [Finished; 2] = [Finished { name: "Our own style", put: |s| s.form.kind = Kind::Own }, Finished { name: "Windows style", put: |s| s.form.kind = Kind::Windows }];
+    pub fn has_corners(&self, c: Corners, cover: bool) -> bool {
+        let (album, radius) = c.album();
+        let fits = self.music.album == album && (album == Album::Card || self.music.cover == radius);
+        self.form.kind == Kind::Own && self.form.roundness == c.roundness() && (!cover || fits)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -471,6 +479,12 @@ mod tests {
     }
 
     #[test]
+    fn an_old_cover_keeps_its_shape() {
+        let read = |album: &str| { let m = Settings::parse(&format!(r#"{{"music":{{"album":"{album}"}}}}"#)).unwrap().music; (m.album, m.cover) };
+        assert_eq!((read("round"), read("square"), read("card")), ((Album::Own, COVER.1), (Album::Own, COVER.0), (Album::Card, COVER.1)));
+    }
+
+    #[test]
     fn stays_within_limits() {
         let s = Settings::parse(r#"{"form":{"width":9999,"roundness":-3},"music":{"pace":0}}"#).unwrap();
         assert_eq!((s.form.width, s.form.roundness, s.music.pace), (WIDTH.1, ROUNDNESS.0, PACE.0));
@@ -493,24 +507,16 @@ mod tests {
 
     /// One click must never cost the user their colours or anything else they have set.
     #[test]
-    fn a_finished_look_changes_only_arrangement_and_corners() {
+    fn corners_change_only_the_corners() {
         let mut s = Settings::default();
-        (s.form.width, s.music.background, s.music.pace, s.claude.color, s.claude.ground) = (400.0, Background::Own, 40.0, Rgb([1, 2, 3]), Ground::None);
-        for f in MUSIC.iter().chain(&CLAUDE) {
-            let mut n = f.on(&s);
-            assert!(f.is(&n), "{}", f.name);
-            (n.form.roundness, n.music.arrange, n.music.album, n.claude.meter) = (s.form.roundness, s.music.arrange, s.music.album, s.claude.meter);
-            assert_eq!(n, s, "{}", f.name);
+        assert!(s.has_corners(Corners::Soft, true), "the default is one of them");
+        (s.form.width, s.music.background, s.claude.color) = (400.0, Background::Own, Rgb([1, 2, 3]));
+        for c in Corners::ALL {
+            let mut n = s.clone();
+            n.set_corners(c, true);
+            assert!(n.has_corners(c, true));
+            (n.form.roundness, n.music.album, n.music.cover) = (s.form.roundness, s.music.album, s.music.cover);
+            assert_eq!(n, s);
         }
-        for all in [&MUSIC, &CLAUDE] {
-            assert!(all[0].is(&Settings::default()), "the default is the first finished look");
-            for (i, a) in all.iter().enumerate() { assert!(all[..i].iter().all(|b| !b.is(&a.on(&s))), "{} looks like another one", a.name); }
-        }
-    }
-
-    /// All cards share one form, so a look must not break the one beside it.
-    #[test]
-    fn looks_come_in_pairs() {
-        for (m, c) in MUSIC.iter().zip(&CLAUDE) { assert_eq!(m.on(&Settings::default()).form, c.on(&Settings::default()).form, "{} and {}", m.name, c.name); }
     }
 }
