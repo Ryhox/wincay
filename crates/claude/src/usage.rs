@@ -26,6 +26,10 @@ pub struct Window {
 
 impl Window {
     pub fn new(percent: u8, resets: u64) -> Self { Self { percent, resets } }
+    /// Nothing is used yet, so there is no reset time either.
+    const UNUSED: Self = Self { percent: 0, resets: 0 };
+    /// Without a reset time only 0% makes sense: the limit has not begun.
+    fn reported(percent: u8, resets: Option<u64>) -> Option<Self> { match resets { Some(at) => Some(Self::new(percent, at)), None => (percent == 0).then_some(Self::UNUSED) } }
     /// After the reset nothing is used until we hear otherwise.
     pub fn percent(&self, now: u64) -> u8 { if now < self.resets { self.percent } else { 0 } }
 }
@@ -35,7 +39,7 @@ impl Usage {
     pub fn live(limits: &Value) -> Option<Self> {
         // Rounded up, as Claude Code does it itself. But 99.2 is not "limit reached" yet.
         let whole = |p: f64| if p < 100.0 { p.max(0.0).ceil().min(99.0) as u8 } else { 100 };
-        let window = |k: &str| Some(Window::new(whole(limits[k]["used_percentage"].as_f64()?), limits[k]["resets_at"].as_u64()?));
+        let window = |k: &str| Window::reported(whole(limits[k]["used_percentage"].as_f64()?), limits[k]["resets_at"].as_u64());
         Some(Self { session: window("five_hour"), week: window("seven_day") }).filter(|u| *u != Self::default())
     }
 
@@ -75,10 +79,14 @@ fn read(text: &str, now: u64) -> Option<Usage> {
     let window = |start: &str| {
         let line = text.lines().map(str::trim).find(|l| l.starts_with(start))?;
         let percent: f32 = line.split_once('%')?.0.rsplit([' ', ':']).next()?.parse().ok()?;
-        Some(Window::new(percent.clamp(0.0, 100.0) as u8, moment(line.rsplit_once("resets ")?.1, now)?))
+        let resets = match line.rsplit_once("resets ") { Some((_, at)) => Some(moment(at, now)?), None => None };
+        Window::reported(percent.clamp(0.0, 100.0).ceil() as u8, resets)
     };
     // Without "all models" it would be the limit of a single model.
-    Some(Usage { session: window("Current session"), week: window("Current week (all models)") }).filter(|u| *u != Usage::default())
+    let week = window("Current week (all models)");
+    // A session that has not begun may also be left out. Any other line with a percentage could be the session under a new name.
+    let left_out = || week.is_some() && text.lines().filter(|l| l.contains("% used")).all(|l| l.trim().starts_with("Current week"));
+    Some(Usage { session: window("Current session").or_else(|| left_out().then_some(Window::UNUSED)), week }).filter(|u| *u != Usage::default())
 }
 
 /// "Dec 27, 8pm (Europe/Rome)", "Dec 27, 8:30pm" or "8pm". Claude Code uses this PC's time zone, and so do we.
@@ -134,6 +142,16 @@ mod tests {
         assert_eq!(u, Usage { session: Some(Window::new(97, at(2026, 12, 27, 20, 0))), week: Some(Window::new(91, at(2026, 12, 29, 17, 0))) });
         assert_eq!((u.blocked_until(now), u.next_reset(now)), (None, Some(at(2026, 12, 27, 20, 0))));
         assert_eq!(u.session.unwrap().percent(at(2026, 12, 27, 20, 0)), 0);
+    }
+
+    #[test]
+    fn a_session_that_has_not_begun_is_at_zero() {
+        let now = at(2026, 12, 27, 17, 53);
+        let week = "Current week (all models): 91% used · day 6 of 7 · resets Dec 29, 5pm (Europe/Rome)";
+        let session = |first: &str| read(&format!("{first}\n{week}"), now).unwrap().session.map(|w| w.percent(now));
+        assert_eq!([session("Current session: 0% used"), session(""), session("Current session: 5% used"), session("Session (5 h): 12% used")], [Some(0), Some(0), None, None]);
+        let live = Usage::live(&serde_json::json!({ "five_hour": { "used_percentage": 0, "resets_at": null }, "seven_day": { "used_percentage": 91, "resets_at": now + 60 } })).unwrap();
+        assert_eq!((live.session.unwrap().percent(now), live.next_reset(now)), (0, Some(now + 60)));
     }
 
     #[test]

@@ -27,8 +27,8 @@ pub struct View {
     pub note: String,
     pub line: String,
     pub ask: Option<Ask>,
-    /// News that stand on the card as an icon, in place of the logo.
-    pub sign: Option<Moment>,
+    /// What has happened, so the line is worth reading.
+    pub news: Option<Moment>,
     /// The session waits in its terminal. The overview has a button that leads there.
     pub waits: bool,
     /// The card belongs in front of the others.
@@ -42,6 +42,11 @@ pub struct View {
     pub week: Option<u8>,
 }
 
+impl View {
+    /// What stands on the card as an icon, in place of the logo: only what stays until the user does something.
+    pub fn sign(&self) -> Option<Moment> { self.news.filter(|m| m.waits()) }
+}
+
 /// `now` in milliseconds since 1970.
 pub fn view(s: &Sessions, mind: &mut Attention, set: &Claude, now: u64) -> View {
     let secs = now / 1000;
@@ -52,20 +57,20 @@ pub fn view(s: &Sessions, mind: &mut Attention, set: &Claude, now: u64) -> View 
     let tight = set.tight > 0 && [plan.session, plan.week].into_iter().flatten().any(|n| n >= set.tight);
     if let Some(m) = pick.plan {
         let line = match m { Moment::Tight => TIGHT.into(), Moment::Reset => "The limit has started over".into(), _ => REACHED.into() };
-        return View { line, sign: Some(m), ..plan }
+        return View { line, news: Some(m), ..plan }
     }
     let Some((session, front)) = pick.who else {
-        let (line, sign) = if blocked { (REACHED, Some(Moment::Reached)) } else if tight { (TIGHT, Some(Moment::Tight)) } else { (if plan.session.is_some() || plan.week.is_some() { "Plan usage" } else { "Asking for the plan usage" }, None) };
-        return View { line: line.into(), sign, ..plan }
+        let (line, news) = if blocked { (REACHED, Some(Moment::Reached)) } else if tight { (TIGHT, Some(Moment::Tight)) } else { (if plan.session.is_some() || plan.week.is_some() { "Plan usage" } else { "Asking for the plan usage" }, None) };
+        return View { line: line.into(), news, ..plan }
     };
     if waiting == 0 && all > 1 {
         let line = together(s, blocked);
-        return View { title: format!("{all} sessions"), sign: (line == REACHED).then_some(Moment::Reached), line, ..plan }
+        return View { title: format!("{all} sessions"), news: (line == REACHED).then_some(Moment::Reached), line, ..plan }
     }
     let one = told(s, session, front, set, blocked);
     let more = if waiting > 1 { format!("1 of {waiting}") } else { String::new() };
     let note = [one.note, more].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
-    View { title: one.name, note, line: one.line, ask: one.ask, sign: one.sign, waits: one.there, ..plan }
+    View { title: one.name, note, line: one.line, ask: one.ask, news: one.news, waits: one.there, ..plan }
 }
 
 const REACHED: &str = "Limit reached";
@@ -75,7 +80,7 @@ fn used(u: &Usage, secs: u64) -> View { View { session: u.session.map(|w| w.perc
 
 /// One session in words.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Told { pub name: String, pub note: String, pub line: String, pub ask: Option<Ask>, sign: Option<Moment>,
+pub struct Told { pub name: String, pub note: String, pub line: String, pub ask: Option<Ask>, news: Option<Moment>,
     /// It waits in its terminal, so it gets a button that leads there.
     pub there: bool }
 
@@ -91,7 +96,7 @@ fn told(s: &Sessions, session: &Session, front: Front, set: &Claude, blocked: bo
             note: if matches!(state, State::Question(_)) { "asks you" } else { "" }.into(),
             line: tell(state, set, blocked),
             ask: None,
-            sign: moment(state, blocked).filter(|m| !matches!(m, Moment::Working | Moment::Idle)),
+            news: moment(state, blocked).filter(|m| !matches!(m, Moment::Working | Moment::Idle)),
             there: session.needs_user(),
         },
     }
@@ -328,18 +333,18 @@ mod tests {
         assert_eq!(overview(&Sessions::default(), &[], true, &Settings::default(), NOW).sessions[0].leads, Leads::Nowhere);
     }
 
-    /// Whatever has happened can be seen without reading.
+    /// The logo stays unless the user has to do something.
     #[test]
-    fn news_have_an_icon_and_whoever_waits_is_marked() {
+    fn only_what_needs_the_user_has_an_icon() {
         let c = Claude::default();
         for (name, sign, waits) in [
             ("working", None, false), ("idle", None, false), ("ready", None, false), ("several", None, false), ("asks-plain", None, false),
             ("question", Some(Moment::Question), true), ("needs", Some(Moment::Question), true), ("signed-out", Some(Moment::Account), true), ("payment", Some(Moment::Account), true),
-            ("finished", Some(Moment::Finished), false), ("error", Some(Moment::Failed), false), ("limit", Some(Moment::Reached), false), ("limit-idle", Some(Moment::Reached), false),
-            ("plan-tight", Some(Moment::Tight), false), ("plan-reached", Some(Moment::Reached), false), ("plan-reset", Some(Moment::Reset), false),
+            ("limit-over", Some(Moment::Question), true), ("finished", None, false), ("error", None, false), ("limit", None, false), ("limit-idle", None, false),
+            ("tight", None, false), ("plan-tight", None, false), ("plan-reached", None, false), ("plan-reset", None, false),
         ] {
             let v = get(name, &c);
-            assert_eq!((v.sign, v.waits), (sign, waits), "{name}");
+            assert_eq!((v.sign(), v.waits), (sign, waits), "{name}");
         }
     }
 

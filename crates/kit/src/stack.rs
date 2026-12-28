@@ -214,8 +214,8 @@ impl Stack {
         self.switch(to, -1.0, 0.0, false)
     }
 
-    /// Sends the front card away, up (-1) or down (1), and brings another one to the front.
-    fn switch(&mut self, to: Which, way: f32, speed: f32, by_hand: bool) -> Result<()> {
+    /// Sends the front card away, up (-1) or down (1), and brings another one to the front. `push`: its speed, see there.
+    fn switch(&mut self, to: Which, way: f32, push: f32, by_hand: bool) -> Result<()> {
         self.arrive()?;
         self.leave()?;
         if by_hand {
@@ -223,7 +223,7 @@ impl Stack {
         }
         (self.front, self.switching, self.staying) = (to, true, false);
         if let (Claude, Some(a)) = (to, &mut self.claude) { a.lock()?; }
-        self.paint.motion.spring_from(&self.pulled, h!("Y"), way * TRAVEL, GLIDE, 0, speed)?;
+        self.paint.motion.spring_from(&self.pulled, h!("Y"), way * TRAVEL, GLIDE, 0, push)?;
         self.timers.set(SWITCHED, 450);
         Ok(())
     }
@@ -259,7 +259,11 @@ impl Stack {
     fn fit(&mut self, to: f32) -> Result<()> {
         self.extent = self.extent.max(to);
         let how = if !self.shown { self.width = Spring::rest(to as f64); Go::Jump }
-            else if to as f64 != self.width.target { Go::Glide(self.width.retarget(self.clock.elapsed().as_secs_f64(), to as f64, GLIDE) as f32) }
+            else if to as f64 != self.width.target { 
+                let now = self.clock.elapsed().as_secs_f64();
+                let way = to - self.width.at(now).0 as f32;
+                Go::Glide(push(self.width.retarget(now, to as f64, GLIDE) as f32, way))
+            }
             else { Go::Glide(0.0) };
         if let Some(p) = &mut self.music { p.fit(to, how)?; }
         if let Some(a) = &mut self.claude { a.fit(to, how)?; }
@@ -300,7 +304,7 @@ impl Stack {
     /// Lifts the front card for a moment, to show that there is one behind it.
     pub fn nudge(&self) -> Result<()> {
         if self.switching || self.pull.is_some() || !self.several() { return Ok(()) }
-        self.paint.motion.spring_from(&self.pulled, h!("Y"), 0.0, 0.45, 0, -640.0)
+        self.paint.motion.hop(&self.pulled, h!("Y"), -17.0, 0.45)
     }
 
     fn hand(&mut self, p: Pointer) -> Result<Option<Act>> {
@@ -332,8 +336,9 @@ impl Stack {
             },
             Pointer::Up(..) => if let Some(pull) = self.pull.take().filter(|p| p.moving) {
                 let (way, speed) = (pull.y - pull.from, if pull.at.elapsed().as_millis() < 80 { pull.speed } else { 0.0 });
+                let at = way.clamp(-TRAVEL, TRAVEL);
                 let go = way.abs() > ENOUGH.0 && way * speed >= 0.0 || speed.abs() > ENOUGH.1 && way * speed > 0.0;
-                if go { self.switch(self.front.other(), way.signum(), speed, true)?; } else { self.paint.motion.spring_from(&self.pulled, h!("Y"), 0.0, GLIDE, 0, speed)?; }
+                if go { self.switch(self.front.other(), way.signum(), push(speed, way.signum() * TRAVEL - at), true)?; } else { self.paint.motion.spring_from(&self.pulled, h!("Y"), 0.0, GLIDE, 0, push(speed, -at))?; }
                 self.settle()?;
                 return Ok(go.then_some(Act::Chosen(self.front)))
             },

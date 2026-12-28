@@ -1,5 +1,5 @@
-//! The Claude card: the logo, what the sessions do or want, and how much of the plan is used. News put their own icon
-//! in place of the logo, in the colour the edge has for them. Like the music card it has no window of its own.
+//! The Claude card: the logo, what the sessions do or want, and how much of the plan is used. What needs the
+//! user puts an icon in place of the logo, in the colour the edge has for it. Like the music card it has no window of its own.
 use crate::answers::{self, Answers};
 use crate::draw::{Painter, Span};
 use crate::lines::{self, Change, Flow, Lines, Row};
@@ -114,7 +114,7 @@ impl Agent {
         if !self.view.open && !self.claude.idle || self.view.title.is_empty() || room < COVER_ONLY { return 0.0 }
         // The name, and what the user has to read. What Claude is doing changes too often, so that scrolls instead.
         let (keys, side) = self.beside();
-        let text = if keys > 0.0 || self.view.front || self.view.sign.is_some() { self.title.wide.max(self.line.wide) } else { self.title.wide };
+        let text = if keys > 0.0 || self.view.front || self.view.news.is_some() { self.title.wide.max(self.line.wide) } else { self.title.wide };
         (self.text_x() + text.max(TEXT) + if keys > 0.0 { BESIDE.0 + keys + BESIDE.1 } else if side > 0.0 { END + side + END } else { END }).min(room)
     }
 
@@ -184,7 +184,7 @@ impl Agent {
         changed(&mut self.line, old.line != self.view.line);
         for t in [&mut self.title, &mut self.line] { t.lines.flow.always = self.view.ask.is_some(); }
         if self.view.ask != old.ask { self.hint = None; self.answers.set(self.view.ask, &self.look, self.scale)?; }
-        if self.view.sign != old.sign { self.draw_mark(Go::Glide(0.0))?; }
+        if self.view.sign() != old.sign() { self.draw_mark(Go::Glide(0.0))?; }
         self.measure()?;
         if (old.session, old.week) != (self.view.session, self.view.week) { self.draw_plan()?; }
         Ok(())
@@ -198,11 +198,11 @@ impl Agent {
         self.shell.set_ground(if self.look.background == Background::Own { Some(self.paint.c.CreateColorBrushWithColor(solid(self.look.color))?.cast()?) } else { None })
     }
 
-    /// The logo or the icon of the news, large on its own and small inside the rings.
+    /// The logo or the icon of what needs the user, large on its own and small inside the rings.
     fn draw_mark(&self, how: Go) -> Result<()> {
         let small = self.claude.meter == Meter::Rings;
         for t in [&self.title, &self.line] { t.lines.visual.SetOffset(v3(self.text_x(), 0.0))?; }
-        let (side, brush) = if let Some(m) = self.view.sign {
+        let (side, brush) = if let Some(m) = self.view.sign() {
             let side = if small { 12.0 } else { 20.0 };
             (side, self.paint.text(icon(m), Font::new(Face::Icon, side, side, false), self.look.line(self.claude.edge.get(m)), (side, side), self.scale)?)
         } else {
@@ -290,19 +290,8 @@ impl Agent {
     }
 }
 
-/// What news look like. A speech bubble, a lock, a check in a circle, a triangle, a gauge, a stop sign, an arrow that starts over.
-fn icon(m: Moment) -> &'static str {
-    match m {
-        Moment::Command | Moment::Question => "\u{E8BD}",
-        Moment::Account => "\u{E72E}",
-        Moment::Finished => "\u{E930}",
-        Moment::Failed => "\u{E7BA}",
-        Moment::Tight => "\u{EC49}",
-        Moment::Reached => "\u{E733}",
-        Moment::Reset => "\u{E72C}",
-        Moment::Working | Moment::Idle => "",
-    }
-}
+/// A lock, or a speech bubble for everything that is asked.
+fn icon(m: Moment) -> &'static str { if m == Moment::Account { "\u{E72E}" } else { "\u{E8BD}" } }
 
 fn rows<'a>(v: &'a View, hint: Option<&'a str>, look: &Look) -> [Row<'a>; 2] {
     let quiet = |text| Span { text, font: Font::SMALL, color: look.quiet };
