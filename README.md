@@ -1,26 +1,34 @@
-# Wincay
+# Wincay » Windows QoL (. ❛ ᴗ ❛.)
 
-<p align="center"><img src="docs/pictures/overview.png" alt="The settings of Wincay, with a switch for the music card and one for the Claude card"></p>
-
-Wincay puts small cards on the left side of your normal Windows 11 taskbar. One shows the song that's playing, with the buttons for it. The other one is for Claude Code. It shows what Claude is doing and how much of your plan you've used, and you can allow a command without looking for the terminal. You switch between them with the mouse wheel.
-
-It can look like it came with Windows, or you can change pretty much everything about it in the settings. On my PC it needs about 17 MB of memory.
+<p align="center">
+  <img width="2048" alt="Wincay" src="https://github.com/user-attachments/assets/8f1cbd7c-7425-4907-abb1-f3a256b1af61" />
+</p>
 
 
-## Where the name comes from
+Wincay adds useful features to the Windows 11 desktop without replacing the things that already work.
 
-Win is for Windows, and the rest is Winsor McCay. He drew comics more than a hundred years ago, and in 1914 he showed a film with a dinosaur called Gertie, made of thousands of drawings. He put marks in the corners of the sheets so the picture wouldn't shake. I'm just as picky about things that flicker on my taskbar, so the name fit.
+Right now, it adds two small cards to the left side of the normal taskbar. One shows your currently playing music and lets you control playback. The other brings Claude Code closer to your desktop: you can see what it is doing, check your plan usage and respond to requests without searching for the terminal. Switch between the cards with the mouse wheel.
 
-## Is it safe?
+Both cards can follow the Windows 11 look or use Wincay's own style. Their appearance and behaviour can be changed in one settings app.
 
-It doesn't change any Windows files, there's no account, nothing gets collected, and it doesn't ask for admin rights. If you close it, your taskbar is the way it was.
+<p align="center">
+  <img src="docs/pictures/overview.png" alt="Wincay settings, showing the music and Claude Code cards" />
+</p>
 
-It doesn't go online by itself either. If you switch on the Claude card, it asks the Claude Code on your PC how much of your plan is used. For that card it also adds a few lines to Claude Code's settings, and they're gone again when you switch it off.
+Wincay is still at an early stage. The taskbar cards are the starting point for a larger project: bringing useful Windows improvements, customisation and features from other applications together in one place. The aim is to make everyday use of Windows more comfortable without making it heavier or getting in the way of existing features.
 
-About games: anti-cheat looks for programs that read a game's memory, put code into it or fake your mouse and keyboard. Wincay doesn't do any of that. But no anti-cheat company has looked at it, so I can't promise you anything there.
+## Safety and privacy
+
+Wincay does not modify Windows system files, require administrator rights or need an account. It does not collect personal data. When you close it, the normal Windows taskbar remains as it was.
+
+Wincay does not make network requests on its own. The Claude Code card uses the Claude Code installation on your PC to retrieve usage information. Enabling it adds a few lines to Claude Code's settings; disabling it removes them again.
+
+Wincay does not inject DLLs, modify game memory or simulate mouse and keyboard input. However, it has not been tested or approved by anti-cheat providers, so compatibility with every game cannot be guaranteed.
 
 ## Licence
 
-[GPL-3.0](LICENSE). It's free and it stays open source. There's no warranty, so you use it at your own risk.
+Wincay is free and open source under [GPL-3.0-or-later](LICENSE). There is no warranty; see the licence for details.
 
-I learned a lot from other projects, from their code and from their bug reports. They're all in the [credits](CREDITS.md). Claude is a trademark of Anthropic, and Wincay isn't made or approved by them.
+The project also builds on ideas and work from other developers. See [CREDITS.md](CREDITS.md) for acknowledgements.
+
+Claude is a trademark of Anthropic. Wincay is an independent project and is not affiliated with or endorsed by Anthropic.
