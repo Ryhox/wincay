@@ -7,7 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+journal.workspace = true
 claude = { path = "../claude" }
+update = { path = "../update" }
 serde_json = "1"
 
 [build-dependencies]

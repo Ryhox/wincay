@@ -1,4 +1,5 @@
 //! Shows a share of something, as a ring or as a bar.
+use journal::Result;
 use crate::draw::Painter;
 use crate::shell::v2;
 use crate::spring::GLIDE;
@@ -6,6 +7,9 @@ use std::rc::Rc;
 use windows::UI::Color;
 use windows::UI::Composition::*;
 use windows::core::*;
+
+/// Too small to be seen as a movement. A timer does this every second, and dwm would draw all the time.
+pub const SMALL_STEP: f32 = 0.02;
 
 enum Moves { Ring(CompositionEllipseGeometry), Bar { value: CompositionRoundedRectangleGeometry, track: CompositionRoundedRectangleGeometry, wide: f32, high: f32 } }
 
@@ -36,9 +40,7 @@ impl Gauge {
         };
         let ((_, track), (g, value)) = (circle()?, circle()?);
         g.SetTrimEnd(0.0)?;
-        // From the top on, clockwise.
-        value.SetCenterPoint(v2(side / 2.0, side / 2.0))?;
-        value.SetRotationAngleInDegrees(-90.0)?;
+        // It begins at the top and goes clockwise by itself.
         value.SetStrokeStartCap(CompositionStrokeCap::Round)?;
         value.SetStrokeEndCap(CompositionStrokeCap::Round)?;
         // A round end without any length would be a dot.
@@ -69,7 +71,7 @@ impl Gauge {
         self.visual.SetSize(v2(w, *high))?;
         track.SetSize(v2(w, *high))?;
         value.StopAnimation(h!("Size.X"))?;
-        value.SetSize(v2(filled(w, self.share), *high))
+        Ok(value.SetSize(v2(filled(w, self.share), *high))?)
     }
 
     pub fn color(&self, value: Color, track: Color) -> Result<()> {
@@ -80,9 +82,19 @@ impl Gauge {
         Ok(())
     }
 
+    /// Is at this share at once.
+    pub fn jump(&mut self, share: f32) -> Result<()> {
+        self.share = share;
+        match &self.moves {
+            Moves::Ring(g) => { self.value.SetStrokeThickness(if share > 0.0 { self.stroke } else { 0.0 })?; g.StopAnimation(h!("TrimEnd"))?; Ok(g.SetTrimEnd(share)?) }
+            Moves::Bar { value, wide, high, .. } => { value.StopAnimation(h!("Size.X"))?; Ok(value.SetSize(v2(filled(*wide, share), *high))?) }
+        }
+    }
+
     /// Glides to a share from 0 to 1.
     pub fn set(&mut self, share: f32) -> Result<()> {
         if share == self.share { return Ok(()) }
+        if share > 0.0 && (share - self.share).abs() < SMALL_STEP { return self.jump(share) }
         self.share = share;
         let m = &self.paint.motion;
         match &self.moves {

@@ -17,7 +17,8 @@ fn fit(q: &str, word: &str, full: u32) -> Option<u32> {
     if word == q { return Some(full) }
     if word.starts_with(q) { return Some(full - 10) }
     let long = q.chars().count();
-    if long >= 3 && word.contains(q) { return Some(full - 30) }
+    // In the middle of a word it is often chance, like "ring" in "during".
+    if long >= 3 && word.contains(q) { return Some(full - 45) }
     // One typing mistake in longer words, also while the word is not finished yet.
     let start: String = word.chars().take(long).collect();
     (long >= 4 && (one_off(q, word) || one_off(q, &start))).then_some(full - 40)
@@ -43,7 +44,7 @@ mod tests {
     #[test]
     fn finds_names_other_words_and_beginnings() {
         assert!(score("back", "Background", "colour cover").is_some());
-        assert!(score("spotify", "Music", "song player spotify").is_some());
+        assert!(score("player", "Music", "song player media").is_some());
         assert!(score("screen", "Monitors", "screen display").is_some());
         assert!(score("volume", "Monitors", "screen display").is_none());
         assert!(score("  ", "Monitors", "").is_none());
@@ -52,6 +53,7 @@ mod tests {
     #[test]
     fn the_name_wins_over_other_words() {
         assert!(score("cover", "Cover", "") > score("cover", "Background", "cover"));
+        assert!(score("ring", "During", "") < score("ring", "When it is over", "ring"));
     }
 
     #[test]

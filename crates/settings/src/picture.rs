@@ -1,14 +1,18 @@
 //! The picture of the user's own desktop with the real cards in it. It stays the same one on every page and
 //! glides to its new place, so one never loses sight of what is being changed.
+use journal::Result;
 use crate::model::Model;
 use crate::small;
 use crate::spot::Page;
 use crate::ui::*;
-use kit::settings::{Edges, When};
+use kit::clock::{Clock, Cmd, now};
+use kit::downloads::Shown;
+use kit::settings::{Edges, Moment, Rgb, Settings, Show, When};
 use kit::shell::HEIGHT;
+use kit::slot::Slot;
 use kit::song::Song;
 use kit::spring::{FX, GLIDE};
-use kit::stack::{Stack, TIMERS};
+use kit::stack::{Stack, TIMERS, Which};
 use kit::timers::Timers;
 use windows::UI::Composition::*;
 use windows::Win32::Foundation::HWND;
@@ -23,14 +27,24 @@ const EDGE: f32 = 8.0;
 /// First timer number of the cards in here. The small cards on the page follow.
 pub const FIRST_TIMER: usize = 100;
 
-/// What the preview plays: the music card alone, then what happens when Claude gets into this state.
-pub struct Play { pub state: &'static str, pub when: When, pub edge: Edges, pub begun: bool }
+/// What the preview plays: the music card alone, then what happens when Claude gets into this state, or when a download
+/// is finished. `with`: the settings with the option the mouse is on.
+pub struct Play { pub state: &'static str, pub with: Settings, pub begun: bool }
+
+/// What the preview has to play again if it changes, and what only gets another colour.
+pub fn moves(s: &Settings) -> (When, Show) { (s.claude.when, s.downloads.when) }
+pub fn colours(s: &Settings) -> (Edges, Rgb) { (s.claude.edge, s.downloads.color) }
 
 pub struct Picture {
     pub visual: ContainerVisual,
     wall: ContainerVisual,
     card: ContainerVisual,
     pub stack: Stack,
+    /// A timer to try out. It has nothing to do with the real one.
+    clock: Clock,
+    page: Option<Page>,
+    /// Something was played, so the card the page is about has to come back.
+    played: bool,
     at: (f32, f32),
     w: f32,
 }
@@ -51,7 +65,8 @@ impl Picture {
         wall.SetClip(&c.CreateInsetClip()?)?;
         let bar = ui.plate(Rect::new(0.0, TALL - BAR, w, BAR), 0.0, ui.theme.bar)?;
         let card = ui.group((EDGE, TALL - BAR + (BAR - HEIGHT) / 2.0))?;
-        let stack = Stack::new(ui.paint.clone(), Timers { window, first: FIRST_TIMER }, &m.settings, ui.theme.light_bar, ui.scale)?;
+        let mut stack = Stack::new(ui.paint.clone(), Timers { window, first: FIRST_TIMER }, &m.settings, ui.theme.light_bar, ui.scale)?;
+        stack.fixed = true;
         add(&card, &[&stack.visual])?;
         add(&visual, &[&base.visual])?;
         add(&visual, &[&wall])?;
@@ -63,33 +78,72 @@ impl Picture {
             if x + 24.0 < w - 12.0 { add(&visual, &[&ui.plate(Rect::new(x, TALL - 36.0, 24.0, 24.0), 6.0, icon)?.visual])?; }
         }
         add(&visual, &[&card])?;
-        Ok(Self { visual, wall, card, stack, at: (0.0, 0.0), w })
+        Ok(Self { visual, wall, card, stack, clock: Clock::default(), page: None, played: false, at: (0.0, 0.0), w })
     }
 
     pub fn show(&mut self, ui: &Ui, m: &Model, song: Song, page: Page, play: Option<&Play>) -> Result<()> {
-        let (claude, welcome) = (page == Page::Claude, page == Page::Welcome);
+        // What all cards share is shown like on the welcome page: two cards, and one of them has news.
+        let (claude, both, timer, downloads, phone) = (page == Page::Claude, matches!(page, Page::Welcome | Page::Cards), page == Page::Timer, page == Page::Downloads, page == Page::Phone);
+        let turned = self.page.replace(page) != Some(page);
         let mut s = m.settings.clone();
         s.claude.idle = true;
-        if let Some(p) = play { (s.claude.when, s.claude.edge) = (p.when, p.edge); }
+        // Another song must not push the card away that the page is about.
+        s.form.stays |= timer || downloads || phone;
+        // Also after somebody has tried the button that stops it.
+        s.timer.always |= timer;
+        if let Some(p) = play {
+            ((s.claude.when, s.downloads.when), (s.claude.edge, s.downloads.color)) = (moves(&p.with), colours(&p.with));
+            // Otherwise "To the front" would only be news.
+            if downloads { s.form.stays = false; }
+        }
         self.stack.set_style(&s, ui.theme.light_bar)?;
-        self.stack.set_place(s.form.width.min(self.w - 2.0 * EDGE), ui.scale, false)?;
-        self.stack.set_cards(true, claude || welcome)?;
+        self.stack.set_place(Slot::left(self.w - 2.0 * EDGE), s.form.width, ui.scale, false)?;
+        self.stack.set_cards(match page { Page::Claude | Page::Welcome | Page::Cards => &[Which::Music, Which::Claude], Page::Timer => &[Which::Music, Which::Timer], Page::Downloads => &[Which::Music, Which::Downloads], Page::Phone => &[Which::Music, Which::Phone], _ => &[Which::Music] })?;
         // Whichever comes first is in front at the start.
-        if welcome { self.stack.set_song(Some(song.clone()))?; }
-        if claude || welcome {
-            // On the welcome page the music is in front, and the edge shows that there is something behind it.
-            let mut view = small::claude(play.map_or(if welcome { "finished" } else { "working" }, |p| p.state), &s);
+        if both { self.stack.set_song(Some(song.clone()))?; }
+        if claude || both {
+            // For both the music is in front, and the sign beside it shows that there is another card.
+            let mut view = small::claude(play.map_or(if both { "finished" } else { "working" }, |p| p.state), &s);
             match play {
-                Some(p) if !p.begun => (view.front, view.edge) = (false, None),
+                Some(p) if !p.begun => (view.front, view.brief, view.edge) = (None, None, None),
+                // On the welcome page the user has to find out how to switch, so the card must not come by itself.
+                None if both => view.brief = None,
                 // The page is about the Claude card, so it is in front.
-                None if claude => view.front = true,
+                None if claude => view.front = Some(Moment::Working),
                 _ => {}
             }
             self.stack.set_view(view)?;
         }
         self.stack.set_song(Some(song))?;
+        if timer {
+            if turned { self.clock = Clock::sample(now()); }
+            self.stack.set_clock(&self.clock, None)?;
+            if turned { self.stack.choose(Which::Timer)?; }
+        }
+        if downloads {
+            let begun = play.is_some_and(|p| p.begun);
+            self.stack.set_downloads(&Shown { news: begun.then_some(1), fresh: begun, ..small::download() })?;
+            if play.is_none() && (turned || self.played) { self.stack.choose(Which::Downloads)?; }
+            self.played = play.is_some();
+        }
+        if phone {
+            self.stack.set_phone(&small::phone())?;
+            if turned { self.stack.choose(Which::Phone)?; }
+        }
         // An option can be tried before the card is switched on.
-        ui.fade(&self.card, welcome || play.is_some() || if claude { s.claude.on } else { s.music.on })
+        ui.fade(&self.card, both || play.is_some() || match page { Page::Claude => s.claude.on, Page::Timer => s.timer.on, Page::Downloads => s.downloads.on, Page::Phone => s.phone.on, _ => s.music.on })
+    }
+
+    /// Nobody sees it any more, so nothing in it goes on.
+    pub fn rest(&mut self) -> Result<()> {
+        self.page = None;
+        self.stack.set_clock(&self.clock, Some(now()))
+    }
+
+    /// The buttons of the timer in the preview really work.
+    pub fn count(&mut self, c: Cmd) -> Result<()> {
+        self.clock.apply(c, now());
+        self.stack.set_clock(&self.clock, None)
     }
 
     /// Glides to another place in the window, or is simply there.
@@ -100,7 +154,7 @@ impl Picture {
             ui.spring(&self.visual, h!("Offset.Y"), self.at.1, GLIDE)
         } else {
             for axis in [h!("Offset.X"), h!("Offset.Y")] { self.visual.StopAnimation(axis)?; }
-            self.visual.SetOffset(v3(self.at.0, self.at.1))
+            Ok(self.visual.SetOffset(v3(self.at.0, self.at.1))?)
         }
     }
 
@@ -114,10 +168,10 @@ impl Picture {
     /// The card and the taskbar above and below it, counted from the corner of the picture.
     pub fn card(&self) -> Rect { Rect::new(EDGE, TALL - BAR, self.stack.wide(), BAR) }
 
-    /// A point of the window, counted from the corner of the card, and whether it is on the card.
+    /// A point of the window, counted from the corner of the card, and whether it is on the card or the sign beside it.
     pub fn on_card(&self, x: f32, y: f32) -> (f32, f32, bool) {
         let card = self.card().moved(self.at.0, self.at.1);
-        (x - card.x, y - card.y - (BAR - HEIGHT) / 2.0, card.has(x, y))
+        (x - card.x, y - card.y - (BAR - HEIGHT) / 2.0, Rect { w: self.stack.span().map_or(0.0, |s| s.1).max(card.w), ..card }.has(x, y))
     }
 
     pub fn set_wallpaper(&self, ui: &Ui, p: &Wallpaper) -> Result<()> {

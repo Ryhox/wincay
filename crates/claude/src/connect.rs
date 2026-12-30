@@ -22,13 +22,23 @@ pub(crate) fn folder() -> Option<PathBuf> {
 pub enum Want {
     /// What every session does.
     States,
-    /// The plan usage after every answer as well. That takes a status line, which is an empty line in the terminal.
+    /// The plan usage after every answer as well. That takes a status line, so the terminal shows it too.
     Live,
 }
 
 pub fn installed() -> bool { folder().is_some() }
 
+/// Somebody has signed in to Claude Code here. Without that nothing on this PC knows the plan usage. Only looks
+/// whether the file is there, never into it.
+pub fn signed_in() -> bool { folder().is_some_and(|f| f.join(".credentials.json").is_file()) }
+
 pub fn is_on() -> bool { folder().and_then(|f| std::fs::read_to_string(f.join("settings.json")).ok()).is_some_and(|t| has_ours(&t)) }
+
+/// Whether Claude Code starts exactly this program, and not another copy of it.
+pub fn is_with(program: &Path) -> bool {
+    let name = program.to_string_lossy().replace('\\', "/").to_lowercase();
+    folder().and_then(|f| std::fs::read_to_string(f.join("settings.json")).ok()).is_some_and(|t| names(&t).any(|n| n == name))
+}
 
 /// None: takes our entries out. `program`: where claude-hook.exe is. `backup`: keeps the file as it was before the first change.
 pub fn set(on: Option<Want>, program: &Path, backup: &Path) -> Result<()> {
@@ -46,6 +56,13 @@ pub fn set(on: Option<Want>, program: &Path, backup: &Path) -> Result<()> {
 }
 
 fn ours(entry: &Value) -> bool { entry["command"].as_str().is_some_and(|c| c.replace('\\', "/").trim_matches('"').ends_with(&format!("/{PROGRAM}"))) }
+
+/// The programs of our entries, in small letters.
+fn names(text: &str) -> impl Iterator<Item = String> {
+    let all: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let hooks: Vec<_> = all["hooks"].as_object().into_iter().flat_map(|h| h.values()).filter_map(Value::as_array).flatten().filter_map(|g| g["hooks"].as_array()).flatten().filter(|e| ours(e)).cloned().collect();
+    hooks.into_iter().filter_map(|e| Some(e["command"].as_str()?.replace('\\', "/").trim_matches('"').to_lowercase()))
+}
 
 fn has_ours(text: &str) -> bool {
     let all: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
@@ -127,6 +144,13 @@ mod tests {
             assert!(has_ours(&on) && !has_ours(text));
             assert_eq!(change(&on, None).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn it_is_known_which_copy_is_connected() {
+        let on = change(THEIRS, at("C:/Program Files/Cards/claude-hook.exe")).unwrap();
+        assert!(names(&on).next().is_some() && names(&on).all(|n| n == "c:/program files/cards/claude-hook.exe"));
+        assert_eq!((names(THEIRS).count(), names("").count()), (0, 0));
     }
 
     #[test]

@@ -1,0 +1,23 @@
+# The problem log of all our programs: what went wrong, where in the code, and what happened just before.
+[package]
+name = "journal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Developer modes print what would be written, and never touch the user's log.
+probe = []
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_EventLog", "Win32_System_IO", "Win32_System_Kernel",
+  "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time",
+]
+
+# Turns the names of functions back into how they stand in the code. Needs no memory, so it also works in a crash.
+[dependencies.rustc-demangle]
+version = "0.1"
+default-features = false

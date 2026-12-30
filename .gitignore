@@ -8,6 +8,8 @@
 !/LICENSE
 !/CREDITS.md
 !/crates/
+!/setup/
+!/.github/
 !/docs/
 /docs/*
 !/docs/pictures/
@@ -17,3 +19,4 @@
 # Developer tools, only for the feature "probe".
 probe.rs
 camera.rs
+/crates/phone/examples/

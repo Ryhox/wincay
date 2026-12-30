@@ -1,5 +1,6 @@
 //! The text of a card: one or two rows that scroll if they are too long, and change softly. dwm.exe does the
 //! moving; between two rounds of scrolling nothing is drawn at all.
+use journal::Result;
 use crate::draw::{Line, Painter, Span};
 use crate::place::PAD;
 use crate::round::Round;
@@ -58,6 +59,8 @@ pub struct Lines {
     shifts: Vec<f32>,
     /// When the current or next round of scrolling starts. None: no more rounds until the mouse comes.
     round: Option<Instant>,
+    /// Nobody can see a card that is behind, so nothing of it scrolls.
+    seen: bool,
 }
 
 /// The width of a row, and where each piece in it begins.
@@ -91,7 +94,7 @@ impl Lines {
                 stop.StartAnimation(h!("Offset"), &e)?;
             }
         }
-        Ok(Self { visual: c.CreateContainerVisual()?, paint, timers, fade, flow, loops: vec![], shifts: vec![], round: None })
+        Ok(Self { visual: c.CreateContainerVisual()?, paint, timers, fade, flow, loops: vec![], shifts: vec![], round: None, seen: true })
     }
 
     /// The visible width moves together with the card.
@@ -151,12 +154,23 @@ impl Lines {
         self.scroll()
     }
 
+    pub fn set_seen(&mut self, on: bool) -> Result<()> {
+        if std::mem::replace(&mut self.seen, on) == on { return Ok(()) }
+        if !on {
+            for (brush, _) in &self.loops { brush.StopAnimation(h!("Offset.X"))?; brush.SetOffset(v2(0.0, 0.0))?; }
+        } else if self.round.is_some_and(|at| at + self.length() < Instant::now()) {
+            // The round nobody saw comes now, after some time to read the beginning.
+            self.round = Some(Instant::now() + Duration::from_secs(2));
+        }
+        self.scroll()
+    }
+
     /// How long a round takes: that of the longest line.
     fn length(&self) -> Duration { self.loops.iter().map(|(_, way)| Round::new(*way, self.flow.pace).length()).max().unwrap_or_default() }
 
     /// Starts the round that is due, joins one that is already going, or sets the timer for the next.
     pub fn scroll(&mut self) -> Result<()> {
-        if self.loops.is_empty() { self.timers.stop(SCROLL); return Ok(()) }
+        if self.loops.is_empty() || !self.seen { self.timers.stop(SCROLL); return Ok(()) }
         let (now, length, rest) = (Instant::now(), self.length(), Duration::from_secs_f32(self.flow.rest));
         let again = self.flow.always && !self.paint.motion.still();
         let start = match self.round {

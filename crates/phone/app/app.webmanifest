@@ -1,0 +1,23 @@
+{
+  "id": "/transfer",
+  "name": "Your PC",
+  "short_name": "Your PC",
+  "description": "Files between your phone and your PC, straight from one to the other",
+  "start_url": "/transfer",
+  "scope": "/transfer",
+  "display": "standalone",
+  "related_applications": [{ "platform": "webapp", "url": "https://wincay.ryhox.dev/transfer/app.webmanifest" }],
+  "background_color": "#1c1c1e",
+  "theme_color": "#1c1c1e",
+  "icons": [
+    { "src": "/transfer/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/transfer/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/transfer/icon-round.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "share_target": {
+    "action": "/transfer/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": { "files": [{ "name": "files", "accept": ["*/*"] }] }
+  }
+}

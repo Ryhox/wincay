@@ -1,0 +1,886 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme:dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http:; manifest-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
+<title>Your PC</title>
+<!-- The flower in the icon is by Megustanlasframbuesas, CC BY-SA 4.0: https://commons.wikimedia.org/wiki/File:Hibiscus_rosa-sinensis_BYN.jpg -->
+<link rel="manifest" href="/transfer/app.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="/transfer/icon-192.png"><link rel="apple-touch-icon" href="/transfer/icon-192.png">
+<style>
+/* Plain grey or plain white, like the phone itself. */
+:root{--ground:#1c1c1e;--ink:#fff;--soft:#a9a9b0;--blue:#0a84ff;--word:#58aaff;--good:#4cd471;--bad:#ffb340;--end:#ff7a70;--bar:44px;--cut:72px;--track:rgba(255,255,255,.16)}
+@media(prefers-color-scheme:light){:root{--ground:#fff;--ink:#17181b;--soft:#63646b;--blue:#007aff;--word:#0062cc;--good:#1c7d36;--bad:#a34a00;--end:#c0241a;--track:rgba(0,0,0,.10)}}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:var(--ground);overflow:hidden;overscroll-behavior:none}
+body{font:600 16px/1.25 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%;text-size-adjust:100%;display:grid;place-items:center}
+/* Fixed, because that is the part that can be seen in every browser. Heights are not: some count their own bars with them. */
+#stage{position:fixed;inset:0;overflow:hidden;isolation:isolate;touch-action:none}
+/* On a large screen it is shown in the size of a phone. */
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
+i{font-style:normal}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.at{position:absolute;left:0;right:0;margin:auto;will-change:transform}
+/* As large as what the phone keeps for its own bars, only to notice when that changes. */
+#edge{position:absolute;visibility:hidden;width:calc(env(safe-area-inset-top,0px) + 1px);height:calc(env(safe-area-inset-bottom,0px) + 1px)}
+#pc{position:absolute;left:0;top:0;width:0;height:0;font-size:15px;white-space:nowrap;will-change:transform}
+#pc>*{position:absolute;will-change:transform}
+#pc>svg{left:18px;top:-11px}
+#pc .cross{opacity:0;transition:opacity .25s}
+#pc.bad .cross{opacity:1}
+#pc b{left:50px;top:-18px;font-weight:600}
+#said{left:50px;top:1px;font-size:13px;font-weight:500;color:var(--soft);font-variant-numeric:tabular-nums;transition:color .25s}
+.good #said{color:var(--good)}.bad #said{color:var(--bad)}
+.calm #stop{opacity:0;pointer-events:none}
+/* While nothing is on its way, all of it is a button that says more about the PC. */
+#more{left:0;top:-24px;height:48px;border-radius:24px}
+#more:disabled{pointer-events:none}
+#more svg{position:absolute;right:14px;top:16px;color:var(--soft);transition:opacity .2s}
+#more:disabled svg,#more.one svg{opacity:0}
+#stop{left:0;top:-15px;width:30px;height:30px;transition:opacity .2s}
+#stop .sign{position:absolute;inset:0;margin:auto;color:var(--blue);transition:opacity .2s}
+#stop .sign:last-child,.in #stop .sign,.done #stop .sign{opacity:0}
+.done #stop .sign:last-child{opacity:1}
+#pick{width:140px;height:140px;top:calc(50% - 90px);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:15px}
+#pick svg{width:26px;height:26px;stroke-width:2.1}
+#pick.low span{position:absolute;opacity:0}
+#whole{width:max-content;height:44px;padding:0 16px;border-radius:22px;font-size:14px;font-weight:500;color:var(--soft)}
+#bar,#act{bottom:calc(env(safe-area-inset-bottom,0px) + 20px);width:min(212px,calc(100% - 40px));height:var(--bar);border-radius:22px;display:flex}
+#bar button{flex:1;border-radius:28px;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+#bar svg{width:21px;height:21px;stroke-width:2.1}
+#act{bottom:calc(env(safe-area-inset-bottom,0px) + 26px);justify-content:space-between;opacity:0}
+#bar{height:56px;border-radius:28px}
+#act button{height:var(--bar);border-radius:22px;display:flex;align-items:center;justify-content:center;gap:8px}
+#save{width:calc(100% - var(--bar) - 10px);color:#fff}
+#close{width:var(--bar)}
+.solo #save{width:62%;margin:auto}
+.solo svg,.solo #close,.plain #save svg{display:none!important}
+.plain #save{color:var(--end)}
+.asks #save svg{display:none}
+/* The way to the home screen of the phone. */
+#add{right:16px;left:auto;margin:0;width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
+#how{top:calc(50% - 130px);width:min(300px,84%);opacity:0;pointer-events:none;font-weight:500;font-size:15px;color:var(--soft);text-align:center}
+#how ol:empty{display:none}
+#how b{overflow-wrap:anywhere;display:block;margin-bottom:6px;font-size:19px;font-weight:650;color:var(--ink)}
+#how ol{list-style:none;padding:0;margin:26px 0 0;text-align:left;display:grid;gap:18px;color:var(--ink)}
+#how .pc{display:block}
+#how .pc button{pointer-events:auto;width:100%;height:44px;border-radius:14px;background:var(--track);font-weight:600}
+#how .pc button:active{opacity:.6}
+#how li{display:grid;grid-template-columns:30px 1fr;gap:14px;align-items:center}
+#frame{--fade:linear-gradient(transparent calc(env(safe-area-inset-top,0px) + var(--cut)),#000 calc(env(safe-area-inset-top,0px) + var(--cut) + 14px),#000 calc(100% - env(safe-area-inset-bottom,0px) - 90px),transparent calc(100% - env(safe-area-inset-bottom,0px) - 70px));position:absolute;inset:0;overflow:hidden;-webkit-mask-image:var(--fade);mask-image:var(--fade)}
+#list{position:absolute;inset:0;will-change:transform}
+#list .file{position:absolute;border-radius:24px}
+/* What the camera sees, while it looks for the code. */
+#eye{object-fit:cover;border-radius:40px;opacity:0;transition:opacity .25s;pointer-events:none}
+#eye.on{opacity:1}
+.eyed #how{top:calc(50% + 76px)}
+.flat #eye{border-radius:26px}
+.flat.eyed #how{visibility:hidden}
+#none{top:calc(50% - 40px);width:270px;font-size:15px;text-align:center;font-weight:500;line-height:1.4;opacity:0;transition:opacity .25s;pointer-events:none}
+#all{position:absolute;left:0;right:0;margin:auto;width:max-content;height:44px;padding:0 20px;font-size:15px;color:var(--word);opacity:0;transition:opacity .25s;pointer-events:none}
+#all.on{opacity:1;pointer-events:auto}
+/* The real photo lies over its small picture as soon as it is large, so that it is sharp and the phone can keep it. */
+#real{position:absolute;left:0;top:0;opacity:0;transition:opacity .2s;pointer-events:none;object-fit:cover;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
+#real.on{opacity:1;pointer-events:auto}
+.off #stop{visibility:hidden}
+#about{top:0;width:min(330px,86%);text-align:center;opacity:0;pointer-events:none;overflow-wrap:anywhere}
+#about i{display:block;margin-top:4px;font-size:14px;font-weight:500;color:var(--soft)}
+.ring{position:absolute;transform:rotate(-90deg);stroke-width:4;overflow:visible}
+.ring circle:first-child{stroke:var(--track)}
+.ring circle:last-child{stroke:var(--blue);stroke-dasharray:0 100;opacity:0;transition:stroke-dasharray .16s linear}
+#stop .ring{inset:0;stroke-width:9}
+.name{position:absolute;font-size:13px;line-height:1.25;font-weight:500;text-align:center;overflow-wrap:anywhere}
+.name i{display:block;color:var(--soft);font-size:12px;margin-top:1px}
+.name i.blue{color:var(--word);font-weight:600}
+/* A file on its way to the PC, and one that has come: the ring and the name fade in once it is there. */
+.way{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;will-change:transform}
+.way .ring{left:-42px;top:-42px;width:84px;height:84px}
+.way .name{left:-54px;width:108px;top:51px;white-space:nowrap}
+.way>*,#list .file>*{opacity:0;transition:opacity .25s}
+.way.back>*,#list .file:not(.coming) .ring{transition:none}
+.way.on>*,#list .on .name,#list .on.coming .ring{opacity:1}
+#list .ring circle:last-child{transition-duration:.36s}
+#list .name{left:-4px;right:-4px;top:calc(100% + 8px)}
+/* With little height everything is beside each other. The page itself says so, because it knows its size before the browser tells it. */
+.flat{--cut:52px}
+.flat #bar{bottom:calc(env(safe-area-inset-bottom,0px) + 14px)}
+.flat #act{bottom:calc(env(safe-area-inset-bottom,0px) + 20px)}
+.flat #how{top:calc(env(safe-area-inset-top,0px) + 74px)}
+.flat #how b{font-size:17px}
+.flat #how ol{margin-top:14px;gap:8px}
+.flat:not(.wide).low #how ol{display:none}
+.wide #about{text-align:left}
+.wide #how{width:min(600px,88%);display:grid;grid-template-columns:1fr 1fr;gap:36px;align-items:center;text-align:left}
+.wide #how ol{margin:0}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas aria-hidden="true"></canvas><div id="edge"></div>
+  <div id="frame"><div id="list" role="list" aria-label="Files from your PC"><button id="all">Save all</button></div></div>
+  <div id="ways" aria-hidden="true"></div>
+  <p id="none" class="at"></p>
+  <img id="real" alt="">
+  <video id="eye" class="at" playsinline muted></video>
+  <p id="about" class="at"><span></span><i></i></p>
+  <div id="pc"><svg width="22" height="22" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2.4"/><path d="M9 20h6"/><path class="cross" d="M4 2.5l16 19"/></svg><b>Your PC</b><span id="said" role="status"></span><button id="more" aria-label="About this PC" disabled><svg width="16" height="16" viewBox="0 0 24 24" stroke-width="2.4"><path d="M6 9.5l6 6 6-6"/></svg></button><button id="stop" aria-label="Stop"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" pathLength="100"/><circle cx="50" cy="50" r="44" pathLength="100"/></svg><svg class="sign" width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" rx="2.2" fill="currentColor" stroke="none"/></svg><svg class="sign" width="16" height="16" viewBox="0 0 24 24" stroke-width="3.2"><path d="M5 12.5l5 5 9-11"/></svg></button></div>
+  <button id="add" class="at" aria-label="Put it on your home screen"><svg width="21" height="21" viewBox="0 0 24 24"><path d="M17 10V5.5A2.5 2.5 0 0 0 14.500 3h-7A2.500 2.500 0 0 0 5 5.500v13A2.500 2.500 0 0 0 7.500 21H11M17 13.500v7M13.800 17.500l3.200 3.200 3.200-3.200"/></svg></button>
+  <div id="how" class="at"><p><b></b><span></span></p><ol></ol></div>
+  <button id="pick" class="at"><svg viewBox="0 0 24 24"><path d="M12 4.5v15M4.5 12h15"/></svg><span>Select files</span></button>
+  <button id="whole" class="at">or a whole folder</button>
+  <div id="bar" class="at" role="tablist">
+    <button role="tab" data-tab="send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>Send</button>
+    <button role="tab" data-tab="receive"><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>Receive</button>
+  </div>
+  <div id="act" class="at"><button id="save"><svg width="19" height="19" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg><span>Save</span></button><button id="close" aria-label="Back"><svg width="19" height="19" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19" stroke-width="2.3"/></svg></button></div>
+  <input id="files" type="file" multiple hidden><input id="folders" type="file" webkitdirectory hidden><input id="photo" type="file" accept="image/*" capture="environment" hidden>
+</div>
+<script>
+const MOST=13;
+
+// ---------- Shaders. The photos are drawn into a picture, and the glass bends that picture. ----------
+const COMMON=`#version 300 es
+precision highp float;
+float rr(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return min(max(q.x,q.y),0.)+length(max(q,0.))-r;}
+`;
+const FULL=`#version 300 es
+out vec2 uv;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=p;gl_Position=vec4(p*2.-1.,0.,1.);}`;
+const TILE_V=`#version 300 es
+uniform vec2 size;uniform vec4 box;out vec2 p;
+void main(){vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;p=c*(box.zw+48.);vec2 at=(box.xy+p)/size*2.-1.;gl_Position=vec4(at.x,-at.y,0.,1.);}`;
+const TILE_F=COMMON+`
+in vec2 p;out vec4 o;uniform vec4 box;uniform sampler2D pic;uniform float r,a,shape,dpr,shade;
+void main(){
+  float d=rr(p,box.zw,r),want=box.z/box.w;
+  vec2 s=shape>want?vec2(want/shape,1.):vec2(1.,shape/want);
+  vec3 c=texture(pic,clamp(p/box.zw*.5*s+.5,0.,1.)).rgb;
+  float in_=smoothstep(.5,-.5,d*dpr),away=max(rr(p-vec2(0.,8.),box.zw,r),0.),dark=shade*.30*exp(-away/13.)*smoothstep(38.,8.,away);
+  float all=in_+dark*(1.-in_);
+  o=vec4(c*in_,all)*a;
+}`;
+const BLUR=`#version 300 es
+precision highp float;in vec2 uv;out vec4 o;uniform sampler2D pic;uniform vec2 way;
+void main(){vec3 c=texture(pic,uv).rgb*.227;
+c+=(texture(pic,uv+way*1.385).rgb+texture(pic,uv-way*1.385).rgb)*.3162;
+c+=(texture(pic,uv+way*3.231).rgb+texture(pic,uv-way*3.231).rgb)*.0703;o=vec4(c,1.);}`;
+// The bending at the edge follows Snell's law, an idea from iyinchao/liquid-glass-studio (MIT).
+const GLASS=COMMON+`
+in vec2 uv;out vec4 o;
+uniform sampler2D scene,soft;uniform vec2 size;uniform float dpr;uniform int count;
+uniform vec4 box[${MOST}],how[${MOST}];   // middle and half size; radius, melting, thickness, amount
+uniform vec3 look[${MOST}];               // how clear it is, how much of its own colour it has, so that words on it can be read, and how blue it is
+uniform vec4 lens,lensHow;                // the same for the lens in the bar; radius, amount, how clear
+uniform vec3 touch;uniform float day;      // day: 0 on dark grey, 1 on white
+vec3 at(vec2 p,float frost){vec2 t=clamp(vec2(p.x/size.x,1.-p.y/size.y),.001,.999);return mix(texture(scene,t).rgb,texture(soft,t).rgb,frost);}
+struct Field{float d;vec2 how;vec3 look;};
+Field whole(vec2 p){
+  Field f=Field(1e4,vec2(20.,0.),vec3(0.));
+  for(int i=0;i<count;i++){
+    float d=rr(p-box[i].xy,box[i].zw,how[i].x),k=how[i].y,h=clamp(.5+.5*(f.d-d)/k,0.,1.);
+    f=Field(mix(f.d,d,h)-k*h*(1.-h),mix(f.how,how[i].zw,h),mix(f.look,look[i],h));
+  }
+  return f;
+}
+float field(vec2 p){float f=1e4;for(int i=0;i<count;i++){float d=rr(p-box[i].xy,box[i].zw,how[i].x),k=how[i].y,h=clamp(.5+.5*(f-d)/k,0.,1.);f=mix(f,d,h)-k*h*(1.-h);}return f;}
+float shadow(vec2 p){
+  float s=0.;for(int i=0;i<count;i++){float d=max(rr(p-box[i].xy,box[i].zw,how[i].x),0.);s=max(s,how[i].w*exp(-d/mix(15.,19.,day))*smoothstep(58.,14.,d));}
+  return s;
+}
+float bend(float x){float i=asin(min(x*x,.998));return tan(i-asin(sin(i)/1.5));}
+vec3 through(vec2 p,vec2 n,float b,float frost){
+  return vec3(at(p-n*b*.95,frost).r,at(p-n*b,frost).g,at(p-n*b*1.05,frost).b);
+}
+const vec2 SUN=vec2(-.55,-.835);
+float rim(vec2 n,float depth){float a=dot(n,SUN);return smoothstep(1.9,.1,depth)*(.14+.80*pow(max(a,0.),1.5)+.48*pow(max(-a,0.),2.));}
+void main(){
+  vec2 p=vec2(uv.x,1.-uv.y)*size;
+  vec3 base=at(p,0.);Field f=whole(p);
+  if(f.d>60.){o=vec4(base,1.);return;}
+  vec3 own=mix(vec3(.205,.205,.215),vec3(.945,.945,.955),day),blue=vec3(.02,.40,.88),ink=vec3(1.-day);
+  base*=1.-mix(.34,.15,day)*shadow(p-vec2(0.,8.));
+  if(f.d>1.){o=vec4(base,1.);return;}
+  vec2 e=vec2(.75,0.),n=vec2(field(p+e.xy)-field(p-e.xy),field(p+e.yx)-field(p-e.yx));
+  n/=max(length(n),1e-4);
+  float depth=max(-f.d,0.),x=1.-clamp(depth/f.how.x,0.,1.),a=dot(n,SUN);
+  vec3 c=through(p,n,bend(x)*f.how.x*1.6,mix(.80*(1.-f.look.x),.06,x*x));
+  float g=dot(c,vec3(.3,.59,.11));
+  c=mix(vec3(g),c,1.25);
+  c=mix(c,mix(own,blue,f.look.z),mix(f.look.y,.9,f.look.z)*(1.-.45*x*(1.-.7*f.look.z)));
+  vec3 night=c+pow(x,3.)*(.06+.17*max(a,0.))-pow(x,2.)*.07*max(-a,0.)+rim(n,depth)*.82;
+  vec3 noon=c-pow(x,3.)*(.035+.075*max(-a,0.))-smoothstep(1.7,.1,depth)*(.05+.13*max(-a,0.))+pow(x,2.)*.05*max(a,0.);
+  c=mix(night,noon,day);
+  // The lens is a second, clearer piece inside the bar.
+  float l=rr(p-lens.xy,lens.zw,lensHow.x);
+  if(lensHow.y>.001&&l<1.){
+    vec2 m=vec2(rr(p+e.xy-lens.xy,lens.zw,lensHow.x)-rr(p-e.xy-lens.xy,lens.zw,lensHow.x),rr(p+e.yx-lens.xy,lens.zw,lensHow.x)-rr(p-e.yx-lens.xy,lens.zw,lensHow.x));
+    m/=max(length(m),1e-4);
+    float t=max(-l,0.),y=1.-clamp(t/18.,0.,1.);
+    vec3 z=through(p,m,bend(y)*18.*(1.2+lensHow.z),mix(.72,0.,lensHow.z));
+    z=mix(mix(z,own,f.look.y*.9),ink,mix(.13,.075,day)-.03*lensHow.z);
+    z+=mix(rim(m,t)*.6+pow(y,3.)*.08,-smoothstep(1.6,.1,t)*.05,day);
+    c=mix(c,z,smoothstep(.5,-.5,l*dpr)*lensHow.y);
+  }
+  vec2 w=p-touch.xy;
+  c+=touch.z*mix(.20,.10,day)*exp(-dot(w,w)/5200.);
+  o=vec4(mix(base,c,smoothstep(.5,-.5,f.d*dpr)*f.how.y),1.);
+}`;
+
+const $=q=>document.querySelector(q),everything=$('#all'),real=$('#real'),stage=$('#stage'),cv=$('canvas'),list=$('#list'),field=$('#frame'),ways=$('#ways'),pc=$('#pc'),pick=$('#pick'),bar=$('#bar'),act=$('#act'),none=$('#none'),said=$('#said'),whole=$('#whole'),about=$('#about'),halt=$('#stop'),add=$('#add'),manual=$('#how'),more=$('#more'),eye=$('#eye');
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches,light=matchMedia('(prefers-color-scheme: light)');
+const gl=cv.getContext('webgl2',{alpha:false,antialias:false});
+if(!gl){none.textContent='This page needs a newer browser.';none.style.opacity=1;throw new Error('no WebGL 2')}
+
+function program(v,f){
+  const p=gl.createProgram();
+  for(const [kind,text] of [[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){const s=gl.createShader(kind);gl.shaderSource(s,text);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));gl.attachShader(p,s)}
+  gl.linkProgram(p);
+  const at={};for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i++){const n=gl.getActiveUniform(p,i).name;at[n.replace('[0]','')]=gl.getUniformLocation(p,n)}
+  return {p,at};
+}
+function texture(source){
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  if(source)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+  // Large photos are shown small, so they need smaller copies of themselves, or they flicker while they move.
+  if(source)gl.generateMipmap(gl.TEXTURE_2D);
+  for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,source?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+  return t;
+}
+function canvasOf(){const t=texture(),f=gl.createFramebuffer();return {t,f,w:0,h:0,fit(w,h){this.w=w;this.h=h;gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0)}}}
+const tileP=program(TILE_V,TILE_F),blurP=program(FULL,BLUR),glassP=program(FULL,GLASS),scene=canvasOf(),soft=canvasOf(),half=canvasOf();gl.bindVertexArray(gl.createVertexArray());
+
+// ---------- Springs. Everything that moves is one, so it can be interrupted and keeps its speed. ----------
+const springs=new Set();
+/** `time`: about how many seconds it takes. `damp`: 1 stops without swinging past, less swings a little. `e`: how close is close enough. */
+function S(x,time=.45,damp=1,e=.05){const w=2*Math.PI/time,s={x,v:0,t:x,k:w*w,c:2*damp*w,e};springs.add(s);return s}
+const drop=(...all)=>all.forEach(s=>springs.delete(s));
+function step(s,dt){
+  if(calm){s.x=s.t;s.v=0;return false}
+  if(s.x===s.t&&!s.v)return false;
+  for(let left=dt;left>1e-6;left-=1/240){const d=Math.min(left,1/240);s.v+=((s.t-s.x)*s.k-s.v*s.c)*d;s.x+=s.v*d}
+  if(Math.abs(s.t-s.x)<s.e&&Math.abs(s.v)<s.e*12){s.x=s.t;s.v=0}
+  return true;
+}
+const mix=(a,b,t)=>a+(b-a)*t,clamp=(x,a,b)=>Math.min(b,Math.max(a,x)),ease=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
+
+// ---------- What is there ----------
+/** Where the middle of the files on their way is, and how much room the words below a received file need. */
+const ROW=138,WORDS=52;
+/** Half as high as "Your PC". */
+const HIGH=24;
+let W=0,H=0,dpr=1,wide=false,tight=false,rect={},tab='send',open=null,raf=0,last=0;
+const pcW=S(66,.42,.92),pcB=S(1,.42,.62,.0005);         // "Your PC": half as wide as it is, and how it takes a drop
+const push={pick:S(1,.34,.74,.0005),bar:S(1,.34,.8,.0005),save:S(1,.34,.8,.0005)};         // under a finger
+const view=S(0,.5,1,.0001);         // 0: Send, 1: Receive. The round button melts into the bar and comes out of it again.
+const lensX=S(0,.42,.86),lensUp=S(0,.32,1,.002),split=S(0,.5,.88,.0002),show=S(0,.42,1,.001),guide=S(0,.42,1,.001),plus=S(0,.4,.8,.001);
+const glow=S(0,.42,1,.002),day=S(+light.matches,.6,1,.002),touch=[0,0];
+const tiles=[],going=[],drops=[];
+
+function measure(){
+  // Some browsers lay a bar of their own over the lower end and only tell it here. And nothing may be scrolled away.
+  const seen=window.visualViewport;stage.style.bottom=seen&&Math.abs(seen.scale-1)<.01?Math.max(0,Math.round(innerHeight-seen.offsetTop-seen.height))+'px':'';if(scrollY||scrollX)scrollTo(0,0);
+  const r=stage.getBoundingClientRect();if(!r.width||!r.height)return;W=r.width;H=r.height;dpr=Math.min(devicePixelRatio||1,2)*sharp;
+  // Little height: a phone on its side, or half of a screen that is shared with another app.
+  wide=H<520&&W>=520;tight=H<520&&!wide;for(const [k,on] of [['flat',H<520],['wide',wide],['low',H<430]])stage.classList.toggle(k,on);
+  pick.style.cssText='';
+  for(const [n,el] of [['pick',pick],['bar',bar]]){el.style.transform='';const b=el.getBoundingClientRect();rect[n]={x:b.left-r.left+b.width/2,y:b.top-r.top+b.height/2,w:b.width/2,h:b.height/2,r:b.height/2}}
+  const top=(wide||tight?10:18)+(parseFloat(getComputedStyle(stage).getPropertyValue('--top'))||0);rect.pc={x:W/2,y:top+HIGH,top,w:pcW.x,h:HIGH,r:HIGH};
+  add.style.top=top+HIGH-22+'px';
+  // The round button gives way on a small phone, so that the files on their way have room above it.
+  const low=rect.bar.y-rect.bar.h,free=top+2*HIGH,room=low-free-(tight?44:0),size=wide||tight?clamp(room/2-10,22,60):clamp(Math.min(W*.165,(low-ROW-150)/2),48,72),y=wide||tight?free+room/2:Math.max(rect.pick.y+size-70,ROW+88+size);
+  Object.assign(pick.style,{width:size*2+'px',height:size*2+'px',top:y-size+'px'});rect.pick={x:W/2,y,w:size,h:size,r:size};pick.classList.toggle('low',size<46);
+  Object.assign(whole.style,wide?{top:y-22+'px',left:W/2+size+14+'px',margin:'0',right:'auto'}:{top:y+size+(tight?0:8)+'px',left:'',margin:'',right:''});
+  const sees=H<520?Math.min(H-150,W-40):Math.min(264,W*.72,H/2+48-free),over=H<520?free+12:H/2+62-sees;Object.assign(eye.style,{width:sees+'px',height:sees+'px',top:over+'px'});
+  for(const d of drops)if(!d.up&&!d.back){d.x.t=laneX(d.lane);d.y.t=laneY()}else{const to=d.up?rect.pc:rect.pick;d.x.t=to.x;d.y.t=to.y}
+  if(!lensX.x)lensX.x=tabX(tab);lensX.t=tabX(tab);
+  const w=Math.round(W*dpr),h=Math.round(H*dpr);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;scene.fit(w,h);soft.fit(w>>2,h>>2);half.fit(w>>2,h>>2)}
+  lay();empty();draw();wake();
+}
+const tabX=t=>rect.bar.x+(t==='send'?-1:1)*rect.bar.w/2;
+
+/** Where each received file lies. Two beside each other, three as soon as there are many. */
+let long=0;
+function lay(){
+  const n=Math.max(tiles.length,inn?.all||0),cols=W>560?clamp(Math.floor((W-40)/150),2,clamp(n,2,6)):n>10?3:2,gap=cols>2?12:18,edge=W>560?Math.max(22,(W-cols*150)/2):22,side=(W-edge*2-gap*(cols-1))/cols,first=rect.pc.top+2*HIGH+(wide?18:30),top=first+(n>1?40:0);
+  everything.style.top=first-14+'px';
+  tiles.forEach((t,i)=>{
+    const x=edge+side/2+(i%cols)*(side+gap),y=top+side/2+Math.floor(i/cols)*(side+WORDS+10);
+    t.first=i<cols;t.hx.t=x;t.hy.t=y;t.hw.t=side/2;t.round=cols>2?18:24;
+    if(!t.placed){t.placed=true;t.hx.x=x;t.hy.x=y;t.hw.x=side/2}
+    Object.assign(t.button.style,{left:x-side/2+'px',top:y-side/2+'px',width:side+'px',height:side+'px'});
+    const c=2*(side*.3+4)/.96;Object.assign(t.button.firstChild.style,{width:c+'px',height:c+'px',left:(side-c)/2+'px',top:(side-c)/2+'px'});
+    t.words.firstChild.data=short(t.name,side*1.7);
+  });
+  long=top+Math.ceil(tiles.length/cols)*(side+WORDS+10)+rect.bar.h*2+40;
+}
+/** Why nothing can be sent right now: the PC is "away", or it is "lost", because it does not know this phone. */
+let off='';
+const WHY={away:'Your PC is not there right now.<br>Is it on, and in the same Wi-Fi?',lost:'This phone is not connected.<br>Scan the code on your PC.'};
+const HERE='Nothing here yet.<br>Drop a file on the card on your PC.';
+/** The round button is there to choose files, or to scan the code. */
+const able=()=>off==='away'||helping?0:1;
+const FACES={files:pick.innerHTML,code:'<svg viewBox="0 0 24 24"><path d="M3.500 8V6A2.500 2.500 0 0 1 6 3.500h2M16 3.500h2A2.500 2.500 0 0 1 20.500 6v2M20.500 16v2a2.500 2.500 0 0 1-2.500 2.500h-2M8 20.500H6A2.500 2.500 0 0 1 3.500 18v-2"/><path d="M8 8h2.800v2.800H8zM13.400 8h2.600v2.800h-2.600zM8 13.400h2.800V16H8zM14 14.200h2" /></svg><span>Scan code</span>'};
+let face='files',hint='';
+function empty(){
+  const to=off==='lost'?'code':'files';if(face!==to){face=to;pick.innerHTML=FACES[to]}
+  // Above the button that helps, or beside it.
+  const by=to==='code'&&tab==='send',P=rect.pick;
+  if(P)Object.assign(none.style,by&&wide?{top:P.y-21+'px',left:'0',right:'auto',width:P.x-P.w-28+'px'}:{top:by?P.y-P.h-68+'px':'',left:'',right:'',width:''});
+  const show=!helping&&(!!off&&(tab==='send'||!tiles.length)||tab==='receive'&&!tiles.length&&!inn),text=(off==='lost'&&hint)||WHY[off]||HERE;
+  if(show&&none.innerHTML!==text)none.innerHTML=text;
+  none.style.opacity=show&&!(by&&tight)?1:0;everything.classList.toggle('on',tab==='receive'&&!off&&tiles.length>1);
+}
+/** Whether the PC is there: "here", "away", "lost", or we only "look" for it. The round button goes while nobody would get the files. */
+let link='Connecting',here=false,hopes=[];
+function turn(to){
+  if(to==='lost'&&helping==='pc')help('');
+  const was=link,had=off;off=to==='here'||to==='look'?'':to;link={here:'Connected',look:'Connecting',away:'Offline',lost:'Not connected'}[to];if(was!==link&&!busy)say();
+  here=to==='here';if(to!=='look'){for(const h of hopes)here?h.ok():h.no('Your PC is not there');hopes=[]}
+  if(had===off)return;push.pick.t=able();reach();empty();wake();
+}
+/** What was chosen while we look for the PC waits until it is there. */
+const joined=()=>here?Promise.resolve():new Promise((ok,no)=>hopes.push({ok,no}));
+
+/** The line below "Your PC": what is happening, with a ring for all files together, or else whether the PC is there. */
+let busy=false;
+function say(line='',part=0,kind=''){
+  busy=!!line;pc.className=busy?kind:'calm'+(link==='Connected'?' good':link==='Connecting'?'':' bad');if(busy)ring(halt,part);
+  const text=line||link;if(said.textContent!==text)said.textContent=text;
+  more.classList.toggle('one',!others().length);more.disabled=busy||link==='Connecting'||(!key||off==='lost')&&!others().length;
+  pcW.t=(50+Math.max($('#pc b').offsetWidth,said.offsetWidth)+(busy?50:others().length?38:20))/2;more.style.width=pcW.t*2+'px';halt.disabled=!busy||!!kind;plus.t=+(!there&&!busy&&!open&&!helping);wake();
+}
+const RING='<svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" pathLength="100"/><circle cx="50" cy="50" r="48" pathLength="100"/></svg>';
+function ring(el,part){const c=el.querySelector('.ring').lastElementChild;c.style.strokeDasharray=`${part*100} 100`;c.style.opacity=part>.004?1:0}
+/** The name and the line below it. */
+function words(name){const p=document.createElement('p'),i=document.createElement('i');p.className='name';p.append(name,i);return p}
+function state(p,text,blue){p.lastChild.textContent=text;p.lastChild.className=blue?'blue':''}
+/** Too long: the middle goes, so that the end with the kind of file stays, like on the iPhone. */
+const ruler=document.createElement('canvas').getContext('2d');
+function short(name,room){
+  ruler.font='500 13px -apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",sans-serif';const fits=t=>ruler.measureText(t).width<=room;if(fits(name))return name;
+  const tail=name.slice(-8);let head=name.slice(0,-8);while(head.length>1&&!fits(head+'…'+tail))head=head.slice(0,-1);return head.trimEnd()+'…'+tail;
+}
+const ending=n=>{const d=n.lastIndexOf('.');return d>0?n.slice(d+1).toLowerCase():''};
+const PHOTO=/^(jpe?g|png|heic|heif|gif|webp|avif)$/,VIDEO=/^(mov|mp4|m4v|webm|mkv)$/;
+const size=b=>{const u=['bytes','KB','MB','GB'];let i=0;while(b>=1000&&i<3){b/=1000;i++}return `${i&&b<10?b.toFixed(1):Math.round(b)} ${u[i]}`};
+function kind({name,folder}){const e=ending(name);return folder!=null?'Folder':PHOTO.test(e)?'Photo':VIDEO.test(e)?'Video':e==='zip'?'ZIP archive':e?e.toUpperCase()+' file':'File'}
+/** "1 photo", "3 files" */
+function many(files){const w=['Photo','Video','Folder'].find(k=>files.every(f=>kind(f)===k))?.toLowerCase()??(files.some(f=>f.folder!=null)?'item':'file');return `${files.length} ${w}${files.length===1?'':'s'}`}
+const inside=n=>`${n} file${n===1?'':'s'}`;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+
+{{way}}
+
+/** It can know several PCs, by their names. */
+const met=()=>{try{return JSON.parse(localStorage.getItem('pcs'))??{}}catch{return {}}},meet=all=>{try{localStorage.setItem('pcs',JSON.stringify(all))}catch{}};
+const others=()=>Object.keys(met()).filter(n=>n!==named);
+/** Stays in touch with the PC for as long as the page is open, and comes back by itself. */
+let ear=null,named='',over=false;
+/** So long we look for the PC before we say that it is not there. A phone that was asleep needs a moment for its Wi-Fi. */
+const PATIENCE=9000;
+/** Since when we look, and what begins anew when somebody comes back to the page. */
+let since=Date.now(),anew=()=>{};
+async function connect(){
+  if(!key){turn('lost');return}
+  for(let tries=0,refused=0;!over;tries++){
+    const back=new Promise((_,no)=>anew=()=>{asking=null;tries=0;no(Error('anew'))});back.catch(()=>{});
+    try{
+      const pc=await Promise.race([find(),back]);round=pc.round;named=pc.pc;
+      const how=[old&&old!==key&&'was='+await id(old),HOME&&'home=1'].filter(Boolean).join('&');
+      ear=new AbortController;const r=await Promise.race([ask('GET','/live'+(how&&'?'+how),{signal:ear.signal}),back]);
+      if(r.status===403){
+        // The code was too old, but this phone may still be known from before.
+        if(old&&old!==key){history.replaceState(null,'',location.pathname);location.reload();return}
+        // The PC may just have started again, and then the first signature is of no use.
+        if(refused++){turn('lost');return}
+        throw r.status;
+      }
+      if(!r.ok)throw r.status;
+      store.set(told());meet({...met(),[named]:told()});if(location.hash)history.replaceState(null,'',location.pathname);turn('here');tries=refused=0;shared();
+      // It says so when it goes. If the line only breaks, we look for it first.
+      if(await listen(r.body.getReader()))turn('away');
+    }catch{}
+    if(over)return;
+    if(here){since=Date.now();here=false;setTimeout(()=>{if(!here&&!off&&!over)turn('look')},500)}
+    if(!document.hidden&&Date.now()-since>PATIENCE)turn('away');
+    await Promise.race([wait(Math.min(3000,400+tries*400)),new Promise(r=>addEventListener('focus',r,{once:true})),back.catch(()=>{})]);
+  }
+}
+async function listen(reader){
+  const text=new TextDecoder;let all='',heard;
+  // The PC says something every 10 seconds. If it does not, it is gone.
+  const alive=()=>{clearTimeout(heard);heard=setTimeout(()=>ear.abort(),22000)};
+  try{for(;;){alive();const {done,value}=await reader.read();if(done)return true;all+=text.decode(value,{stream:true});const parts=all.split('\n\n');all=parts.pop();for(const p of parts)if(p.startsWith('data: '))sync(JSON.parse(p.slice(6)))}}finally{clearTimeout(heard)}
+}
+// A phone that was asleep does not notice that the line is dead, so it looks for the PC again. Until then nothing is wrong.
+let slept=0;
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){slept=Date.now();return}
+  if(off==='lost'||over||here&&(out||Date.now()-slept<15000))return;
+  since=Date.now();if(here){here=false;setTimeout(()=>{if(!here&&!off)turn('look')},500)}else turn('look');ear?.abort();anew();
+});
+
+// ---------- Sending: every file comes loose from the button as a drop, waits below "Your PC" while its ring closes, and melts into it. ----------
+const LANES=3;
+let out=null,quiet=0;
+const lanes=()=>tight?2:LANES;
+const laneX=i=>{const m=Math.min(LANES,out?.all??1);return tight?W/2+(i%2?1:-1)*Math.min(W/2-50,rect.pick.w+66):wide?W/2+(i%2?1:-1)*(rect.pick.w+70+(i>>1)*112):W/2+(i-(m-1)/2)*Math.min(120,(W-24)/3)};
+const laneY=()=>wide||tight?rect.pick.y-14:rect.pc.top+ROW-20;
+function send(files){
+  files=[...files];if(!files.length||off)return;
+  const o={sizes:files.reduce((a,f)=>a+f.size,0),count:files.reduce((a,f)=>a+(f.files?.length??1),0),to:null},begin=`/begin?count=${o.count}&items=${files.length}&size=${o.sizes}&name=${code(files[0].name)}`;
+  o.to=joined().then(()=>ask('POST',begin)).then(async r=>{if(!r.ok)throw r.status===507?'Your PC has no room for it':'That did not work';return(await r.json()).to});
+  o.to.catch(()=>{});files.forEach(f=>f.batch=o);
+  clearTimeout(quiet);out??={all:0,done:0,files:[],queue:[],lanes:[]};out.all+=files.length;out.files.push(...files);out.queue.push(...files);
+  for(const d of drops)if(!d.up)d.x.t=laneX(d.lane);
+  tell();fill();
+}
+function tell(){
+  const {all,done,files}=out,part=drops.reduce((a,d)=>a+d.part,done);
+  say(done?`${done} of ${all} sent`:`Sending ${many(files)}`,Math.min(1,part/all));
+}
+async function fill(){
+  for(let i=0;i<lanes();i++){
+    const o=out;if(!o||!o.queue.length)return;if(o.lanes[i])continue;
+    const f=o.queue.shift();o.lanes[i]=true;
+    const pic=await picture(f);if(out!==o)return;
+    launch(f,pic,i);await wait(150);
+  }
+}
+function launch(f,pic,lane){
+  const from=rect.pick,way=document.createElement('div'),name=words(short(f.name,106));
+  way.className='way';way.innerHTML=RING;way.append(name);ways.append(way);state(name,'Sending');
+  const d={file:f,pic,lane,way,name,part:0,x:S(from.x,.72,.9),y:S(from.y,.72,.9),r:S(24,.6,1)};
+  d.x.t=laneX(lane);d.y.t=laneY();d.r.t=36;drops.push(d);wake();
+}
+/** It has reached its place below "Your PC". */
+function park(d){
+  d.parked=true;d.way.classList.add('on');
+  carry(d,p=>{d.part=p;ring(d.way,p);if(out)tell()}).then(async()=>{
+    if(d.back)return;
+    state(d.name,'Sent',true);await wait(520);if(d.back)return;
+    d.way.classList.remove('on');await wait(120);if(d.back)return;d.up=true;d.x.t=rect.pc.x;d.y.t=rect.pc.y;wake();
+  },why=>{if(!d.back)stop(typeof why==='string'?why:'The connection broke')});
+}
+/** Sends one file, or every file of a folder, and tells how far it is. */
+async function carry(d,tell){
+  d.line=new AbortController;
+  const files=d.file.files??[d.file],size=Math.max(1,d.file.size),to=await d.file.batch.to;let done=0;
+  for(const f of files){
+    if(d.back)return;
+    await put(`/file?to=${to}&name=${code(f.webkitRelativePath||f.name)}`,f,{signal:d.line.signal,tell:b=>tell(Math.min(1,(done+b)/size))});
+    done+=f.size;tell(Math.min(1,done/size));
+  }
+  tell(1);
+}
+function gone(d){drops.splice(drops.indexOf(d),1);drop(d.x,d.y,d.r);d.way.remove();if(d.pic.own)gl.deleteTexture(d.pic.t)}
+/** It touches "Your PC": from here on it counts as sent, while the rest of it still melts in. */
+function arrive(d){
+  d.in=true;pcB.v+=.4;const o=out;if(!o)return;o.done++;d.part=0;o.lanes[d.lane]=false;
+  if(o.done<o.all){tell();fill();return}
+  out=null;say(`${many(o.files)} sent`,1,'done');rest();
+  if(tiles.some(t=>!t.known))setTimeout(()=>{if(!out)go('receive')},1200);
+}
+const rest=()=>{clearTimeout(quiet);quiet=setTimeout(()=>say(),2600)};
+/** Stopped: what has not arrived goes back into the button. */
+function stop(why='Stopped'){
+  if(!out)return;const {done,all,files}=out,lines=drops.map(d=>d.line);out=null;
+  // First the PC hears it, so that it does not take it for an accident.
+  Promise.allSettled([...new Set(files.map(f=>f.batch))].map(async b=>ask('POST',`/stop?to=${await b.to}`))).then(()=>lines.forEach(x=>x?.abort()));
+  for(const d of drops)if(!d.up){d.back=true;d.way.className='way back';d.x.t=rect.pick.x;d.y.t=rect.pick.y;d.r.t=20}
+  say(done?`${why}, ${done} of ${all} sent`:why,done/all,'in');rest();
+}
+
+/** A small picture of a file: the photo itself, or a sheet with the kind of file on it. */
+async function picture(f){
+  if(f.photo){const p=await until(8000,signal=>ask('GET',`/small/${f.id}`,{signal})).then(r=>r.ok?r.blob():null).catch(()=>null);f=p?Object.assign(p,{name:f.name}):f}
+  if(f.type?.startsWith('image/'))try{
+    const b=await createImageBitmap(f),s=Math.min(1,900/Math.max(b.width,b.height)),c=document.createElement('canvas');c.width=b.width*s;c.height=b.height*s;c.getContext('2d').drawImage(b,0,0,c.width,c.height);
+    return{t:texture(c),shape:b.width/b.height,own:true};
+  }catch{}
+  return{t:texture(sheet(f)),shape:1,own:true};
+}
+function sheet({name,folder}){
+  const c=document.createElement('canvas'),x=c.getContext('2d'),e=(ending(name)||'file').slice(0,5);c.width=c.height=360;
+  x.fillStyle='#f1efea';x.fillRect(0,0,360,360);
+  if(folder!=null){x.fillStyle='#3f9bf0';x.beginPath();x.roundRect(70,96,110,60,16);x.fill();x.beginPath();x.roundRect(70,116,220,152,18);x.fill();x.fillStyle='#6db8fb';x.beginPath();x.roundRect(70,140,220,128,18);x.fill();return c}
+  // A zip has its zipper.
+  if(e==='zip'){x.fillStyle='#c4c0b6';for(let y=0;y<150;y+=20){x.fillRect(y%40?180:160,y,20,12)}x.beginPath();x.roundRect(160,150,40,58,12);x.fill();x.fillStyle='#f1efea';x.beginPath();x.roundRect(173,176,14,20,5);x.fill()}
+  x.fillStyle='#24262c';x.textAlign='center';x.font='700 74px -apple-system,system-ui,"Segoe UI",sans-serif';x.fillText(e.toUpperCase(),180,e==='zip'?290:206);
+  return c;
+}
+
+// ---------- What the PC has for us: a drop comes out of "Your PC", or grows in its place further down. A blue ring closes round it, then it opens. ----------
+let inn=null;
+/** The PC has told what it has. */
+function sync({files,home}){
+  if(home&&!navigator.getInstalledRelatedApps&&!offer)placed(true);
+  const is=new Map(files.map(f=>[f.id,f]));
+  for(const t of [...tiles]){const f=is.get(t.id);if(!f){leave(t);continue}note(t,f)}
+  const fresh=files.filter(f=>!tiles.some(t=>t.id===f.id));if(fresh.length)take(fresh);
+  empty();
+}
+/** How far the browser is with saving it. */
+function note(t,f){
+  if(f.done!=null&&t.done==null||f.done!==t.done&&f.done!=null){if(!out){clearTimeout(quiet);say('Saving',f.done,'in')}}
+  else if(t.done!=null&&f.done==null&&!out){if(f.sent)say('Saved',1,'done');rest()}
+  t.done=f.done;if(f.sent&&!t.sent){t.sent=true;state(t.words,'Saved',true);if(open===t)kept(t)}
+}
+async function take(files){
+  // What has just arrived is what one wants to see, unless something is on its way to the PC.
+  if(!out&&!held)go('receive');
+  inn={all:tiles.length+files.length};empty();
+  if(!out){clearTimeout(quiet);say(`${many(files)} ready`,1,'done');rest()}
+  await wait(200);for(const f of files){receive(f);await wait(files.length>12?40:110)}
+  inn=null;empty();
+}
+function receive(f){
+  const button=document.createElement('button'),name=words(f.name);button.className='file coming';button.innerHTML=RING;button.append(name);button.setAttribute('role','listitem');state(name,f.sent?'Saved':f.folder!=null?inside(f.folder):size(f.size),f.sent);
+  // Where it lies, then how far it is: on its way, opened from the round drop, shown large, and whether its picture is there.
+  const t={...f,shape:1,button,words:name,hx:S(0,.5),hy:S(0,.5),hw:S(0,.5),way:S(0,.72,.92,.0001),whole:S(0,.5,.86,.0001),large:S(0,.5,.9,.0001),pic:null,clear:S(0,.4,1,.002),known:tab==='receive'};
+  button.onclick=()=>{if(t.here&&!sc.moved)look(t)};list.append(button);tiles.push(t);
+  lay();empty();t.from=t.first&&sc.x<20;t.way.t=1;if(t.from)pcB.v+=.5;wake();
+  setTimeout(()=>button.classList.add('on'),t.from?560:300);
+  Promise.all([picture(f),wait(t.from?820:520)]).then(async([pic])=>{
+    if(t.gone){gl.deleteTexture(pic.t);return}
+    t.pic=pic;t.shape=pic.shape;t.clear.t=1;ring(button,1);wake();await wait(380);
+    t.here=true;button.classList.remove('coming');t.whole.t=1;wake();
+  });
+}
+/** The PC does not have it any more. */
+async function leave(t){
+  if(t.gone)return;t.gone=true;if(open===t)look(null);
+  tiles.splice(tiles.indexOf(t),1);going.push(t);t.from=false;t.way.t=0;t.whole.t=0;t.button.inert=true;t.button.classList.remove('on');lay();empty();wake();
+  await wait(700);going.splice(going.indexOf(t),1);drop(t.hx,t.hy,t.hw,t.way,t.whole,t.large,t.clear);if(t.pic)gl.deleteTexture(t.pic.t);t.button.remove();wake();
+}
+function look(t){
+  if(t)alone(false);
+  real.classList.remove('on');
+  if(open)open.large.t=0;open=t;show.t=split.t=t?1:0;
+  if(t){
+    t.large.t=1;act.querySelector('span').textContent='Save';about.firstChild.textContent=t.name;const facts=[kind(t),t.folder!=null&&inside(t.folder),size(t.size)].filter(Boolean).join(', ');
+    about.lastChild.textContent=t.photo&&APPLE?facts+'. Hold the photo to add it to Photos.':facts;
+    if(t.photo){real.onload=()=>{if(open===t)real.classList.add('on')};bring(`/show/${t.id}`,t.size).then(r=>r.ok?r.blob():Promise.reject()).then(b=>{if(open!==t)return;URL.revokeObjectURL(real.src);real.src=URL.createObjectURL(b)}).catch(()=>{})}
+  }
+  plus.t=+(!there&&!busy&&!open);reach();wake();
+}
+/** Only what can be seen can be reached, also with the keyboard. */
+function reach(){act.inert=!open&&!helping;bar.inert=!!open||helping;list.inert=tab!=='receive'||!!open||helping;pick.inert=tab!=='send'||!able();whole.inert=pick.inert||!!off;add.inert=there||helping||!!open;manual.inert=!helping;more.inert=!!helping||!!open}
+
+/** Whether the page was opened from the home screen, and whether it is there at all. The browser knows that best. Where it does not say, the PC remembers whether the page has ever been opened from there. */
+const HOME=matchMedia('(display-mode:standalone)').matches||!!navigator.standalone;
+let there=HOME;
+function placed(on){there=HOME||on;plus.t=+(!there&&!busy&&!open&&!helping);reach();wake()}
+/** Which sheet is open: how to get to the "home" screen, or what there is to say about the "pc". */
+let helping='',solo=false,plain=false;
+/** The bar at the bottom: one button `alone`, or two. A `dull` one is not blue, because nobody should press it without a thought. */
+function alone(on,dull=false){solo=on;plain=dull;act.classList.toggle('solo',on);act.classList.toggle('plain',dull)}
+let offer=null,handed=[];
+const SHEETS={
+  scan:()=>['Point it at the code','Click on the phone card on your PC, and it shows the code.',''],
+  share:()=>[handed.length===1?short(handed[0].name,240):many(handed),`To ${named||'your PC'}`,''],
+  home:()=>offer?['Install the app','It gets its own icon, and your phone can share files with it from everywhere.',''] :
+    ['One tap next time','Put this page on your home screen, and you never need the code again.'+(/SamsungBrowser/.test(navigator.userAgent)?' In Chrome you can install it as an app.':''),STEPS],
+  pc:()=>[named||'Your PC',off?'Phone and PC have to be in the same Wi-Fi.':'Peer to peer: your files go straight to this PC, and never over the internet.',''],
+};
+/** Another PC to go to. */
+function choice(name){
+  const li=document.createElement('li'),b=document.createElement('button');li.className='pc';b.textContent=name;li.append(b);
+  b.onclick=()=>{store.set(met()[name]);location.href=location.pathname;location.reload()};return li;
+}
+/** The button of the sheet about the app, and of the one that asks about shared files. */
+function answer(){
+  if(helping==='share'){help('');go('send');send(handed)}
+  else if(offer){const o=offer;offer=null;help('');o.prompt()}
+  else help('');
+}
+function help(which){
+  if(which===helping)return;helping=which;eye.classList.toggle('on',which==='scan');stage.classList.toggle('eyed',which==='scan');act.classList.toggle('asks',!!which);if(which!=='scan')dark();
+  if(which){
+    const [title,text,steps]=SHEETS[which]();$('#how b').textContent=title;$('#how span').textContent=text;$('#how ol').innerHTML=steps;if(which==='pc')$('#how ol').append(...others().map(choice));
+    alone(which==='scan'||which==='home'&&!offer,which==='pc'||which==='scan');act.querySelector('span').textContent=which==='pc'?'Disconnect':which==='scan'?'Cancel':which==='share'?'Send':offer?'Install':'Got it';
+  }
+  const on=!!which;guide.t=split.t=+on;push.pick.t=able();plus.t=+(!on&&!there&&!busy);reach();empty();wake();
+}
+/** The PC forgets this phone, and this phone forgets the PC. From now on it needs a new code. */
+async function part(){
+  over=true;help('');const all=met(),next=others()[0];delete all[named];meet(all);store.set(next?all[next]:'');history.replaceState(null,'',location.pathname);
+  try{await until(4000,signal=>ask('POST','/bye',{signal}))}catch{}
+  ear?.abort();if(next)location.reload();else turn('lost');
+}
+/** Reads QR codes. It is only started when somebody wants to scan one. */
+let reads=null;
+const reader=()=>reads??=new Promise((ok,no)=>{const s=document.createElement('script');s.src='/transfer/scan.js';s.onload=()=>ok(window.jsQR);s.onerror=()=>{reads=null;s.remove();no()};document.head.append(s)});
+/** What the code in a picture says. A large photo is looked at in several sizes, because the pattern of a screen disturbs some of them. */
+async function read(from,w,h,sizes){
+  const find=await reader(),c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});
+  for(const most of sizes){
+    const by=Math.min(1,most/Math.max(w,h));c.width=w*by;c.height=h*by;x.drawImage(from,0,0,c.width,c.height);
+    const found=find(x.getImageData(0,0,c.width,c.height).data,c.width,c.height,{inversionAttempts:'dontInvert'});if(found?.data)return found.data;
+  }
+  return '';
+}
+/** The code says where a PC is, and the key for it. Anything else is not one of ours. */
+function scanned(text){
+  let u;try{u=new URL(text)}catch{return false}
+  const to=apart(u.hash.slice(1));if(u.host!==location.host||u.pathname!==location.pathname||to.key.length<12||!to.at.length)return false;
+  if(u.hash===location.hash)location.reload();else location.hash=u.hash;
+  return true;
+}
+/** Shows what the camera sees until there is a code. If we may not use it, the phone's own camera takes a photo. */
+let film=null;
+async function scan(){
+  const photo=()=>$('#photo').click();hint='';
+  if(!navigator.mediaDevices)return photo();
+  try{film=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}}})}catch{return photo()}
+  const mine=film;eye.srcObject=film;help('scan');await eye.play().catch(()=>{});
+  while(film===mine){
+    if(eye.videoWidth&&scanned(await read(eye,eye.videoWidth,eye.videoHeight,[640]).catch(()=>'')))return dark();
+    await wait(120);
+  }
+}
+/** The camera goes off. */
+function dark(){film?.getTracks().forEach(t=>t.stop());film=null;eye.srcObject=null}
+async function developed(photo){
+  const p=await createImageBitmap(photo).catch(()=>null),text=p?await read(p,p.width,p.height,[1000,1600,640,2400]).catch(()=>''):'';
+  if(!scanned(text)){hint='There is no code in this photo.<br>Try again a little closer.';empty()}
+}
+/** Whether a stream can be handed to the helper. Safari cannot do that. */
+const HANDS=(()=>{try{const s=new ReadableStream;structuredClone(s,{transfer:[s]});return true}catch{return false}})();
+/** Saves something. Only a page may talk to the PC, so it fetches the file, hands it to the helper piece by piece, and the browser downloads it from there. */
+async function grab(address,size){
+  const r=await bring(address,size);if(!r.ok)return;
+  if(!HANDS){
+    const a=document.createElement('a'),name=/filename\*=UTF-8''([^;]+)/.exec(r.headers.get('Content-Disposition'))?.[1];
+    a.href=URL.createObjectURL(await r.blob());a.download=decodeURIComponent(name??'File');document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);return;
+  }
+  const helper=(await navigator.serviceWorker.ready).active,name=hex(crypto.getRandomValues(new Uint8Array(12))),way=new MessageChannel;
+  await new Promise(ok=>{way.port1.onmessage=ok;helper.postMessage({save:name,body:r.body,as:r.headers.get('Content-Disposition')||'attachment',size:r.headers.get('Content-Length')},[way.port2,r.body])});
+  const f=document.createElement('iframe'),awake=setInterval(()=>helper.postMessage({awake:name}),10000);
+  // The helper must not fall asleep before the whole file has gone through.
+  // And the frame stays for a while, because a small file is through before the browser has begun to write it down.
+  way.port1.onmessage=()=>{clearInterval(awake);setTimeout(()=>f.remove(),60000)};f.hidden=true;f.src='/transfer/save/'+name;document.body.append(f);
+}
+/** It is on the phone now. */
+function kept(t){
+  act.querySelector('span').textContent='Saved';about.lastChild.textContent=(APPLE?'In the Files app, under Downloads':'Saved under Downloads')+(t.folder!=null?', as a ZIP. Tap it there to open it.':'');
+  setTimeout(()=>{if(open===t)look(null)},t.folder!=null?2800:1500);
+}
+
+/** Files that came to the app through the share menu of the phone. */
+async function shared(){
+  if(!new URLSearchParams(location.search).has('shared'))return;
+  history.replaceState(null,'',location.pathname);
+  const box=await caches.open('shared'),all=await box.keys(),files=[];
+  for(const k of all){const r=await box.match(k);files.push(new File([await r.blob()],decodeURIComponent(r.headers.get('X-Name')),{type:r.headers.get('Content-Type')||''}));await box.delete(k)}
+  // Another page could have put them here, so they only go after a tap.
+  if(files.length){handed=files;help('share')}
+}
+
+function go(to){
+  if(to===tab)return;
+  tab=to;view.t=to==='receive'?1:0;lensX.t=tabX(to);
+  for(const b of bar.children)b.setAttribute('aria-selected',b.dataset.tab===to);
+  if(to==='receive')for(const t of tiles)t.known=true;
+  reach();empty();wake();
+}
+
+// ---------- Scrolling. Our own, so that the photos in the glass and the names beside them never drift apart. ----------
+const sc={x:0,v:0,held:null,goal:null,moved:false};
+const roof=()=>Math.max(0,long-H);
+function roll(dt){
+  if(sc.held)return false;
+  const to=sc.goal??(sc.x<0?0:sc.x>roof()?roof():null);
+  if(to===null){if(Math.abs(sc.v)<6){sc.v=0;return false}sc.x+=sc.v*dt;sc.v*=Math.exp(-2.1*dt);return true}
+  const w=2*Math.PI/.42;for(let left=dt;left>1e-6;left-=1/240){const d=Math.min(left,1/240);sc.v+=((to-sc.x)*w*w-sc.v*2*w)*d;sc.x+=sc.v*d}
+  if(Math.abs(to-sc.x)<.02&&Math.abs(sc.v)<1){sc.x=to;sc.v=0;sc.goal=null;return false}
+  return true;
+}
+field.addEventListener('pointerdown',e=>{if(!sc.held){sc.held={id:e.pointerId,y:e.clientY,from:sc.x,seen:[[e.timeStamp,e.clientY]]};sc.moved=Math.abs(sc.v)>60;sc.v=0;sc.goal=null}});
+field.addEventListener('pointermove',e=>{
+  const h=sc.held;if(!h||h.id!==e.pointerId)return;
+  if(!sc.moved&&Math.abs(e.clientY-h.y)<7)return;
+  if(!h.caught){h.caught=true;sc.moved=true;h.y=e.clientY;h.from=sc.x;try{field.setPointerCapture(e.pointerId)}catch{}}
+  h.seen.push([e.timeStamp,e.clientY]);while(h.seen.length>2&&e.timeStamp-h.seen[0][0]>90)h.seen.shift();
+  // Past the end it follows less and less.
+  const x=h.from+h.y-e.clientY,far=x<0?x:Math.max(0,x-roof());sc.x=x-far+Math.sign(far)*(1-1/(Math.abs(far)*.55/H+1))*H;wake();
+});
+const lift=e=>{const h=sc.held;if(!h||h.id!==e.pointerId)return;sc.held=null;const [a,b]=[h.seen[0],h.seen.at(-1)];if(h.caught&&b[0]>a[0]&&e.timeStamp-b[0]<60)sc.v=clamp((a[1]-b[1])/(b[0]-a[0])*1000,-5000,5000);setTimeout(()=>sc.moved=false);wake()};
+field.addEventListener('pointerup',lift);field.addEventListener('pointercancel',lift);
+field.addEventListener('wheel',e=>{e.preventDefault();sc.goal=clamp((sc.goal??sc.x)+e.deltaY,0,roof());wake()},{passive:false});
+field.addEventListener('focusin',e=>{if(!e.target.matches(':focus-visible'))return;const t=tiles.find(t=>t.button===e.target);if(t){sc.goal=clamp(t.hy.t-H/2,0,roof());wake()}});
+
+// ---------- One frame ----------
+const box=new Float32Array(MOST*4),how=new Float32Array(MOST*4),seen=new Float32Array(MOST*3);let count=0;
+/** A piece of glass. `melt`: how far it reaches for the pieces before it. */
+function glass(x,y,w,h,r,{melt=0,thick=17,clear=.25,own=.7,amount=1,blue=0}={}){
+  if(count>=MOST||w<.5||h<.5||y+h<-70||y-h>H+70)return;
+  box.set([x,y,w,h],count*4);how.set([Math.min(r,w,h),Math.max(melt,.01),thick,amount],count*4);seen.set([clear,own,blue],count*3);count++;
+}
+/** How far a point is from the edge of a piece, less than nothing inside. */
+const gap=(x,y,b)=>{const p=Math.abs(x-b.x)-b.w+b.r,q=Math.abs(y-b.y)-b.h+b.r;return Math.min(Math.max(p,q),0)+Math.hypot(Math.max(p,0),Math.max(q,0))-b.r};
+/** How much a drop clings to a piece: not at all deep inside or far away, most at its edge. So it comes and goes without a jump. */
+const cling=(x,y,r,b,most=46)=>{const d=gap(x,y,b);return most*ease((d+b.h)/b.h)*(1-ease((d-r)/50))};
+
+function paint(pic,x,y,w,h,r,a,shade=1){
+  if(a<.004||w<1||y+h<-60||y-h>H+60)return;
+  const u=tileP.at;gl.bindTexture(gl.TEXTURE_2D,pic.t);gl.uniform4f(u.box,x,y,w,h);gl.uniform1f(u.r,Math.min(r,w,h));gl.uniform1f(u.a,a);gl.uniform1f(u.shape,pic.shape);gl.uniform1f(u.shade,shade);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+/** Where a received file is right now. */
+function pose(t){
+  const A=rect.pc,p=t.way.x,u=t.whole.x,o=t.large.x,hw=t.hw.x,c=hw*.6-6,small=t.from?mix(8,c,clamp(p,0,1)):c*mix(.35,1,p);
+  let x=t.hx.x,y=t.hy.x-sc.x;if(t.from){x=mix(A.x,x,p);y=mix(A.y,y,p)}
+  let w=mix(small,hw,u),h=w,r=mix(w,t.round,clamp(u,0,1));
+  if(o){const m=Math.min(wide?W*.42:W-44,(wide?H-150:Math.min(Math.max(H-300,170),H-230))*t.shape,680)/2;x=mix(x,wide?W*.3:W/2,o);y=mix(y,wide?rect.pick.y:H/2-40,o);w=mix(w,m,o);h=mix(h,m/t.shape,o);r=mix(r,30,clamp(o,0,1))}
+  return{x,y:y+(1-view.x)*16,w,h,r,a:ease(view.x*1.7-.7)*(t.from?1:ease(p*1.6))};
+}
+
+function draw(){
+  const A=rect.pc,P=rect.pick,B=rect.bar,k=view.x,sent=ease(1-k*1.5),q=split.x,q1=clamp(q,0,1);
+  count=0;A.w=pcW.x;
+  const grow=pcB.x,pw=A.w*(1+(grow-1)*.5),ph=A.h*grow;
+  glass(A.x,A.y,pw,ph,ph);
+  // The round button sinks into the bar and comes out of it again.
+  if(plus.x>.01)glass(W-38,A.y,22*plus.x,22*plus.x,22*plus.x,{thick:14});
+  const pr=P.w*push.pick.x*mix(1,.2,ease(k)),py=mix(P.y,B.y,k);
+  if(k<.995&&pr>1)glass(P.x,py,pr,pr,pr,{thick:mix(36,15,k),clear:.62});
+  // The bar, or "Save" with the round button that pulls loose from it.
+  // Next to "Save" is room for the round button. "Got it" is alone.
+  const low=22,sw=solo?B.w*.62:B.w-low-5,sx=solo?B.x:B.x-low-5,cx=B.x+B.w-low,high=mix(B.h,low,q);
+  const bw=mix(B.w,sw,q)*push.bar.x*push.save.x,bh=high*push.bar.x*push.save.x,bx=mix(B.x,sx,q);
+  glass(bx,B.y,bw,bh,bh,{melt:k<.995?cling(P.x,py,pr,B,56):0,thick:16,blue:plain?0:ease(q*1.4-.4)});
+  if(q1>.004&&!solo){const cr=mix(.6,1,q1)*low;glass(mix(cx-36,cx,q),B.y,cr,cr,low,{thick:15,melt:40*ease(q1*3)*(1-ease(q1*2-1))})}
+  for(const d of drops){
+    // It gets smaller while it goes into "Your PC".
+    const x=d.x.x,y=d.y.x,far=d.up?ease((gap(x,y,A)+A.h)/(A.h+44)):1,r=d.r.x*mix(.1,1,far);Object.assign(d,{far,now:r});
+    if(sent>.004)glass(x,y,r+6*far,r+6*far,r+6,{melt:Math.max(cling(x,y,r,A),cling(x,y,r,P)),thick:15,clear:1,own:0,amount:sent});
+    d.way.style.transform=`translate3d(${x}px,${y}px,0)`;d.way.style.opacity=sent;
+  }
+  for(const t of tiles){const x=t.hx.x-t.hx.t,y=t.hy.x-t.hy.t,moves=Math.abs(x)+Math.abs(y)>.05;if(moves||t.moves)t.button.style.transform=moves?`translate3d(${x}px,${y}px,0)`:'';t.moves=moves}
+  const all=[...going,...tiles].map(t=>[t,pose(t)]).sort((a,b)=>a[0].large.x-b[0].large.x);
+  for(const [t,p] of all){
+    const q=t.way.x,g=t.from?p.a*ease(q*4)*(1-ease(q*2.2-1.2))*(1-ease(guide.x*2)):0;if(g>.002)glass(p.x,p.y,p.w+6,p.h+6,p.r+6,{melt:cling(p.x,p.y,p.w,A),thick:16,clear:1,own:0,amount:g});
+    // The ring goes at once when the file opens.
+    if(t.ringed!==t.whole.x){t.ringed=t.whole.x;t.button.firstChild.style.opacity=t.whole.x?1-ease(t.whole.x*5):''}
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER,scene.f);gl.viewport(0,0,scene.w,scene.h);{const g=mix(28/255,1,day.x);gl.clearColor(g,g,mix(30/255,1,day.x),1)}gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(tileP.p);gl.uniform2f(tileP.at.size,W,H);gl.uniform1f(tileP.at.dpr,dpr);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  // An open photo has the page for itself: the others go.
+  for(const [t,p] of all)if(t.pic)paint(t.pic,p.x,p.y,p.w,p.h,p.r,p.a*t.clear.x*mix(1-clamp(show.x,0,1),1,clamp(t.large.x*2,0,1))*(1-clamp(guide.x*2,0,1)));
+  for(const d of drops)paint(d.pic,d.x.x,d.y.x,d.now,d.now,d.now,sent*(d.up?ease(d.far*1.7-.5):d.back?ease((d.r.x-21)/12):ease((d.r.x-24)/7)),0);
+  gl.disable(gl.BLEND);
+  gl.useProgram(blurP.p);gl.viewport(0,0,soft.w,soft.h);
+  let from=scene.t;
+  for(const [to,x,y] of [[half,1,0],[soft,0,1],[half,2.2,0],[soft,0,2.2]]){gl.bindFramebuffer(gl.FRAMEBUFFER,to.f);gl.bindTexture(gl.TEXTURE_2D,from);gl.uniform2f(blurP.at.way,x/soft.w,y/soft.h);gl.drawArrays(gl.TRIANGLES,0,3);from=to.t}
+  // Most of the picture is copied as it is. The glass is only worked out where there is some.
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER,scene.f);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.blitFramebuffer(0,0,cv.width,cv.height,0,0,cv.width,cv.height,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);gl.useProgram(glassP.p);
+  const u=glassP.at;gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,soft.t);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,scene.t);
+  gl.uniform1i(u.scene,0);gl.uniform1i(u.soft,1);gl.uniform2f(u.size,W,H);gl.uniform1f(u.dpr,dpr);gl.uniform1i(u.count,count);gl.uniform4fv(u.box,box);gl.uniform4fv(u.how,how);gl.uniform3fv(u.look,seen);gl.uniform1f(u.day,day.x);
+  const pull=clamp(Math.abs(lensX.v)/3200,0,.22),up=lensUp.x,lw=(B.w/2-4)*(1+pull)+up*4,lh=(B.h-4)*(1-pull*.5)+up*4;
+  gl.uniform4f(u.lens,lensX.x,B.y,lw,lh);gl.uniform4f(u.lensHow,lh,1-ease(q*2.5),clamp(up+pull*1.6,0,1),0);
+  gl.uniform3f(u.touch,touch[0],touch[1],glow.x);
+  gl.enable(gl.SCISSOR_TEST);
+  for(const [a,b,c,d] of areas()){gl.scissor(Math.floor(a*dpr),Math.floor(cv.height-d*dpr),Math.ceil((c-a)*dpr)+1,Math.ceil((d-b)*dpr)+1);gl.drawArrays(gl.TRIANGLES,0,3)}
+  gl.disable(gl.SCISSOR_TEST);
+
+  // The words follow the glass.
+  pc.style.transform=`translate3d(${A.x-A.w}px,${A.y}px,0)`;
+  halt.style.transform=`translateX(${A.w*2-42}px)`;add.style.transform=`scale(${plus.x})`;add.style.opacity=ease(plus.x*2-1);
+  const g=ease(guide.x*2-1);manual.style.opacity=g;manual.style.transform=`translate3d(0,${(1-g)*12}px,0)`;
+  pick.style.transform=`translate3d(0,${py-P.y}px,0) scale(${push.pick.x*mix(1,.3,ease(k))})`;pick.style.opacity=ease(1-k*2.2)*ease(push.pick.x);whole.style.opacity=pick.style.opacity*(off||(wide||tight)&&drops.length?0:1);
+  bar.style.transform=`scale(${push.bar.x})`;bar.style.opacity=1-ease(q*2.4);act.style.transform=`scale(${push.save.x})`;act.style.opacity=ease(q*2-1);
+  list.style.transform=`translate3d(0,${-sc.x+(1-k)*16}px,0)`;list.style.opacity=ease(k*1.7-.7)*(1-ease(show.x*2))*(1-ease(guide.x*2));
+  if(open){const p=pose(open);if(open.photo)Object.assign(real.style,{width:p.w*2+'px',height:p.h*2+'px',borderRadius:p.r+'px',transform:`translate3d(${p.x-p.w}px,${p.y-p.h}px,0)`});about.style.width=wide?clamp(W*.7-p.w-40,110,330)+'px':'';about.style.transform=wide?`translate3d(${W*.3+p.w+24-(W-about.offsetWidth)/2}px,${rect.pick.y-24}px,0)`:`translate3d(0,${p.y+p.h+20}px,0)`}about.style.opacity=ease(show.x*2-1);
+}
+/** The parts of the page with glass and its shadow. Parts that touch become one. */
+function areas(){
+  const all=[];for(let i=0;i<count;i++){const [x,y,w,h]=box.subarray(i*4,i*4+4);all.push([Math.max(0,x-w-62),Math.max(0,y-h-54),Math.min(W,x+w+62),Math.min(H,y+h+70)])}
+  for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++){const a=all[i],b=all[j];if(a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3]){all[i]=[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[2],b[2]),Math.max(a[3],b[3])];all.splice(j,1);i=-1;break}}
+  return all;
+}
+
+// A phone that cannot keep up gets a picture with fewer pixels, once. If that does not help, it was not the picture.
+let sharp=1,late=0,frames=0,tried=false;
+function pace(ms){
+  if(tried===2)return;frames++;if(ms>23)late++;if(frames<40)return;
+  if(late>16){if(tried){sharp=1;tried=2}else{sharp=.65;tried=true}measure()}frames=late=0;
+}
+function frame(now){
+  const ms=now-last,dt=Math.min(.04,Math.max(.001,ms/1000));last=now;raf=0;let busy=roll(dt);
+  for(const s of springs)if(step(s,dt))busy=true;
+  for(const d of [...drops]){
+    const far=calm?0:Math.hypot(d.x.x-d.x.t,d.y.x-d.y.t);
+    if(d.up){if(!d.in&&far<44)arrive(d);if(far<1.5)gone(d)}else if(d.back){if(far<4)gone(d)}else if(!d.parked&&far<7)park(d);
+  }
+  draw();if(busy){pace(ms);if(!raf)raf=requestAnimationFrame(frame)}
+}
+function wake(){if(!raf){last=performance.now()-16;raf=requestAnimationFrame(frame)}}
+
+// ---------- Fingers ----------
+const spot=e=>{const r=stage.getBoundingClientRect();touch[0]=e.clientX-r.left;touch[1]=e.clientY-r.top};
+function press(el,spring,by){
+  el.addEventListener('pointerdown',e=>{spot(e);spring.t=by;glow.t=1;wake()});
+  for(const n of ['pointerup','pointercancel','pointerleave'])el.addEventListener(n,()=>{spring.t=el===pick?able():1;glow.t=0;wake()});
+  el.addEventListener('pointermove',e=>{if(glow.t){spot(e);wake()}});
+}
+press(pick,push.pick,1.05);press(bar,push.bar,1.025);press($('#save'),push.save,1.035);press(more,pcB,1.08);
+pick.onclick=()=>off==='lost'?scan():$('#files').click();$('#photo').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)developed(f)};whole.onclick=()=>$('#folders').click();
+// Older phones cannot choose a folder, so they do not see the choice.
+whole.hidden=!('webkitdirectory' in HTMLInputElement.prototype);
+$('#files').onchange=$('#folders').onchange=e=>{const all=folded([...e.target.files]);e.target.value='';send(all)};
+/** Files that belong to one folder travel as that folder. */
+function folded(files){
+  const out=[],of=new Map;
+  for(const f of files){
+    const [top,...rest]=(f.webkitRelativePath||'').split('/');if(!rest.length){out.push(f);continue}
+    let d=of.get(top);if(!d){d={name:top,folder:0,size:0,files:[]};of.set(top,d);out.push(d)}d.folder++;d.size+=f.size;d.files.push(f);
+  }
+  return out;
+}
+$('#close').onclick=()=>helping?help(''):look(null);halt.onclick=()=>stop();
+const APPLE=/iPhone|iPad|Macintosh/.test(navigator.userAgent);
+$('#save').onclick=()=>{if(helping==='pc')part();else if(helping)answer();else if(open)grab(open.get,open.size)};add.onclick=()=>help('home');more.onclick=()=>help('pc');
+const tip=(icon,text)=>`<li><svg width="26" height="26" viewBox="0 0 24 24">${icon}</svg><span>${text}</span></li>`;
+const STEPS=(APPLE?tip('<path d="M12 15V3.500M8 7l4-4 4 4M8 10H6.500v10.500h11V10H16"/>','Tap Share. It may be behind the three dots.'):tip('<path d="M12 5.500v.01M12 12v.01M12 18.500v.01" stroke-width="3.400"/>','Open the menu of your browser.'))+tip('<rect x="4" y="4" width="16" height="16" rx="4.500"/><path d="M12 8.500v7M8.500 12h7"/>',APPLE?'Choose “Add to Home Screen”.':'Choose “Add to Home screen”.');
+everything.onclick=()=>grab(`/all?ids=${tiles.map(t=>t.id).join('-')}`,tiles.reduce((a,t)=>a+t.size,0));
+// The lens follows the finger, and goes to the nearer tab when it is let go.
+let held=null;
+bar.addEventListener('pointerdown',e=>{held={id:e.pointerId,x:e.clientX,moved:false};lensUp.t=1;wake()});
+bar.addEventListener('pointermove',e=>{
+  if(!held||held.id!==e.pointerId)return;
+  if(!held.moved&&Math.abs(e.clientX-held.x)>6){held.moved=true;try{bar.setPointerCapture(e.pointerId)}catch{}}
+  if(held.moved){const x=e.clientX-stage.getBoundingClientRect().left;lensX.t=clamp(x,tabX('send'),tabX('receive'));wake()}
+});
+const letGo=e=>{if(!held)return;const {moved}=held;held=null;lensUp.t=0;if(moved){const to=e.clientX-stage.getBoundingClientRect().left>rect.bar.x?'receive':'send';if(to===tab)lensX.t=tabX(tab);else go(to)}wake()};
+bar.addEventListener('pointerup',letGo);bar.addEventListener('pointercancel',letGo);
+for(const b of bar.children)b.onclick=()=>go(b.dataset.tab);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(open)look(null);help('')}});
+addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);addEventListener('pageshow',()=>rect.bar&&measure());document.addEventListener('visibilitychange',()=>{if(document.hidden){if(helping==='scan')help('')}else if(rect.bar)measure()});
+// A phone may take the memory for the picture away while another app is in front. Then the page begins anew.
+cv.addEventListener('webglcontextlost',e=>e.preventDefault());cv.addEventListener('webglcontextrestored',()=>location.reload());
+// Another code was scanned while this page was open. And the phone itself knows first when it has no network.
+navigator.serviceWorker?.register('/transfer/helper.js',{scope:'/transfer'});
+// A browser only offers what is not installed.
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();offer=e;placed(false)});addEventListener('appinstalled',()=>{offer=null;placed(true)});navigator.getInstalledRelatedApps?.().then(all=>{if(all.length)placed(true)},()=>{});
+addEventListener('hashchange',()=>location.reload());addEventListener('offline',()=>ear?.abort());
+light.addEventListener('change',()=>{day.t=+light.matches;wake()});
+
+// ---------- Start ----------
+(async()=>{
+  bar.children[0].setAttribute('aria-selected',true);bar.children[1].setAttribute('aria-selected',false);reach();
+  await document.fonts?.ready;say();pcW.x=pcW.t;measure();
+  // Browsers do not always say that the page has another size, for example when they come back or their bar goes away.
+  const eye=new ResizeObserver(measure);eye.observe(stage);eye.observe($('#edge'));connect();
+  // After a code was scanned, the browser is still opening while the page is already there, and its bars come last.
+  for(const ms of [150,500,1200,2500])setTimeout(()=>{const r=stage.getBoundingClientRect(),v=window.visualViewport;if(r.width!==W||r.height!==H||v&&Math.abs(v.scale-1)<.01&&r.bottom>v.offsetTop+v.height+1)measure()},ms);
+})();
+</script>
+</body>
+</html>

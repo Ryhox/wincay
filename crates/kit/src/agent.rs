@@ -1,5 +1,6 @@
 //! The Claude card: the logo, what the sessions do or want, and how much of the plan is used. What needs the
 //! user puts an icon in place of the logo, in the colour the edge has for it. Like the music card it has no window of its own.
+use journal::Result;
 use crate::answers::{self, Answers};
 use crate::draw::{Painter, Span};
 use crate::lines::{self, Change, Flow, Lines, Row};
@@ -9,9 +10,9 @@ use crate::meter::Gauge;
 use crate::numbers::{self, Entry, Numbers};
 use crate::place::COVER_ONLY;
 use crate::settings::{Background, Claude, Meter, Moment, Settings};
-use crate::shell::{HEIGHT, Shell, only_newest, v2, v3};
+use crate::shell::{BESIDE, HEIGHT, MARK, Shell, TEXT_X, only_newest, swap, v2, v3};
 use crate::spring::*;
-use crate::stack::{Act, Pointer};
+use crate::stack::{Act, Pointer, Which};
 use crate::timers::Timers;
 use crate::words::View;
 use claude::line::Answer;
@@ -19,19 +20,13 @@ use std::rc::Rc;
 use windows::UI::Composition::*;
 use windows::core::*;
 
-/// The logo has the place the album has on the music card.
-const MARK: f32 = 32.0;
 const RINGS: [(f32, f32); 2] = [(32.0, 3.0), (23.0, 2.5)];
-/// Where the text begins beside the rings and beside the smaller logo, so that the gap is as wide as on the music card.
-const TEXT_X: (f32, f32) = (46.0, 40.0);
 const MIN_TEXT: f32 = 60.0;
 /// Even short text gets this much room.
 const TEXT: f32 = 110.0;
 /// Up to the right end of the card.
 const END: f32 = 12.0;
 const BUTTON: f32 = 28.0;
-/// Between the text and the buttons, and behind them.
-const BESIDE: (f32, f32) = (8.0, 6.0);
 
 const SETTLE: usize = 0;
 const ANSWERS: usize = 1;
@@ -93,6 +88,8 @@ impl Agent {
         for (r, (side, _)) in rings.iter().zip(RINGS) { r.visual.SetOffset(v3((HEIGHT - side) / 2.0, (HEIGHT - side) / 2.0))?; }
         let text = |first: usize| -> Result<Text> { Ok(Text { lines: Lines::new(paint.clone(), timers.from(first), Flow { always: false, pace: 32.0, rest: 2.5 })?, wide: 0.0, pending: None }) };
         let (mark, numbers, title, line) = (c.CreateContainerVisual()?, Numbers::new(paint.clone())?, text(TITLE)?, text(LINE)?);
+        // Until there is room for them. A question may be there from the first moment on.
+        numbers.visual.SetOpacity(0.0)?;
         mark.SetSize(v2(MARK, MARK))?;
         mark.SetOffset(v3(4.0, 4.0))?;
         let answers = Answers::new(paint.clone(), timers.from(ANSWERS), (HEIGHT - BUTTON) / 2.0)?;
@@ -111,10 +108,12 @@ impl Agent {
 
     /// The width it would like. 0: nothing to show.
     pub fn wants(&self, room: f32) -> f32 {
-        if !self.view.open && !self.claude.idle || self.view.title.is_empty() || room < COVER_ONLY { return 0.0 }
+        // Without a session only the plan usage is worth a look, and only if somebody could tell us.
+        let plan = self.view.session.is_some() || self.view.week.is_some();
+        if !self.view.open && !(self.claude.idle && plan) || self.view.title.is_empty() || room < COVER_ONLY { return 0.0 }
         // The name, and what the user has to read. What Claude is doing changes too often, so that scrolls instead.
         let (keys, side) = self.beside();
-        let text = if keys > 0.0 || self.view.front || self.view.news.is_some() { self.title.wide.max(self.line.wide) } else { self.title.wide };
+        let text = if keys > 0.0 || self.view.front.is_some() || self.view.news.is_some() { self.title.wide.max(self.line.wide) } else { self.title.wide };
         (self.text_x() + text.max(TEXT) + if keys > 0.0 { BESIDE.0 + keys + BESIDE.1 } else if side > 0.0 { END + side + END } else { END }).min(room)
     }
 
@@ -198,31 +197,26 @@ impl Agent {
         self.shell.set_ground(if self.look.background == Background::Own { Some(self.paint.c.CreateColorBrushWithColor(solid(self.look.color))?.cast()?) } else { None })
     }
 
+    pub fn set_seen(&mut self, on: bool) -> Result<()> { [&mut self.title, &mut self.line].into_iter().try_for_each(|t| t.lines.set_seen(on)) }
+
+    fn mark_side(&self) -> f32 {
+        match (self.claude.meter == Meter::Rings, self.view.sign().is_some()) { (true, true) => 12.0, (true, false) => 13.0, (false, true) => 20.0, (false, false) => 22.0 }
+    }
+    pub fn mark(&self) -> Option<(&ContainerVisual, f32)> { Some((&self.mark, self.mark_side())) }
+
     /// The logo or the icon of what needs the user, large on its own and small inside the rings.
     fn draw_mark(&self, how: Go) -> Result<()> {
-        let small = self.claude.meter == Meter::Rings;
         for t in [&self.title, &self.line] { t.lines.visual.SetOffset(v3(self.text_x(), 0.0))?; }
-        let (side, brush) = if let Some(m) = self.view.sign() {
-            let side = if small { 12.0 } else { 20.0 };
-            (side, self.paint.text(icon(m), Font::new(Face::Icon, side, side, false), self.look.line(self.claude.edge.get(m)), (side, side), self.scale)?)
-        } else {
-            let side = if small { 13.0 } else { 22.0 };
-            (side, self.paint.outline(&logo::CLAUDE, logo::BOX, self.look.line(self.claude.color), side, self.scale)?)
-        };
+        let side = self.mark_side();
+        let brush = if let Some(m) = self.view.sign() { self.paint.text(icon(m), Font::new(Face::Icon, side, side, false), self.look.line(self.claude.edge.get(m)), (side, side), self.scale)? }
+            else { self.paint.outline(&logo::CLAUDE, logo::BOX, self.look.line(self.claude.color), side, self.scale)? };
         let new = self.paint.c.CreateSpriteVisual()?;
         new.SetSize(v2(side, side))?;
         let at = (MARK - side) / 2.0;
         new.SetOffset(v3(at, at))?;
         new.SetBrush(&brush)?;
-        let layers = self.mark.Children()?;
-        only_newest(&layers)?;
-        if how == Go::Jump { layers.RemoveAll()?; } else {
-            if let Ok(old) = layers.First()?.Current() { self.paint.motion.spring(&old, h!("Opacity"), 0.0, FX_FAST)?; }
-            new.SetOpacity(0.0)?;
-            self.paint.motion.spring(&new, h!("Opacity"), 1.0, FX)?;
-            self.timers.set(SETTLE, 500);
-        }
-        layers.InsertAtTop(&new)
+        if how != Go::Jump { self.timers.set(SETTLE, 500); }
+        swap(&self.paint.motion, &self.mark, &new, how)
     }
 
     fn draw_plan(&mut self) -> Result<()> {
@@ -264,12 +258,12 @@ impl Agent {
                     self.shell.hover(true)?;
                     self.title.lines.read()?;
                     self.line.lines.read()?;
-                    return Ok(Some(Act::Look))
+                    return Ok(Some(Act::Look(Which::Claude)))
                 }
             }
             Pointer::Leave => self.leave()?,
             Pointer::Down(x, y) => self.beside = !self.answers.at(x, y),
-            Pointer::Up(x, y) => if std::mem::take(&mut self.beside) && !self.answers.at(x, y) { return Ok(Some(Act::Overview)) },
+            Pointer::Up(x, y) => if std::mem::take(&mut self.beside) && !self.answers.at(x, y) { return Ok(Some(Act::Above(Which::Claude))) },
             Pointer::Middle => {}
         }
         Ok(None)
@@ -291,7 +285,7 @@ impl Agent {
 }
 
 /// A lock, or a speech bubble for everything that is asked.
-fn icon(m: Moment) -> &'static str { if m == Moment::Account { "\u{E72E}" } else { "\u{E8BD}" } }
+pub fn icon(m: Moment) -> &'static str { if m == Moment::Account { "\u{E72E}" } else { "\u{E8BD}" } }
 
 fn rows<'a>(v: &'a View, hint: Option<&'a str>, look: &Look) -> [Row<'a>; 2] {
     let quiet = |text| Span { text, font: Font::SMALL, color: look.quiet };

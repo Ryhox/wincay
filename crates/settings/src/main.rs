@@ -3,12 +3,14 @@
 mod access;
 mod app;
 mod autostart;
-mod edit;
 mod faces;
+mod folder;
+mod log;
 mod model;
 mod picture;
 #[cfg(feature = "probe")]
 mod probe;
+mod release;
 mod rows;
 mod search;
 mod sheet;
@@ -18,6 +20,7 @@ mod theme;
 mod ui;
 mod welcome;
 
+use journal::{Noted, Result, step};
 use app::{App, LEAST};
 use kit::store::Store;
 use spot::Page;
@@ -82,7 +85,7 @@ extern "system" fn window_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             unsafe { (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: w, y: h }; }
             return LRESULT(0)
         }
-        WM_CTLCOLOREDIT => return edit::colors(HDC(w.0 as _)),
+        WM_CTLCOLOREDIT => return kit::edit::colors(HDC(w.0 as _)),
         WM_SIZE if w.0 as u32 != SIZE_MINIMIZED => { with(|a| a.resize(content(h), scale(h))); }
         WM_DPICHANGED => {
             // Safe: Windows passes the rectangle it suggests.
@@ -95,17 +98,18 @@ extern "system" fn window_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             unsafe { let _ = TrackMouseEvent(&mut t); }
             with(|a| a.message(m, w, l));
         }
+        // The window has no menu, so Alt with a letter would only make a sound. Alt+Space still opens the window's own one.
+        WM_SYSCHAR if w.0 != 0x20 => return LRESULT(0),
         _ => {
             if m == WM_GETOBJECT && l.0 as i32 == UiaRootObjectId { return access::answer(h, w, l) }
+            match m { WM_LBUTTONDOWN => step("a click in the settings"), WM_KEYDOWN => step("a key in the settings"), _ => {} }
             let done = with(|a| a.message(m, w, l));
-            #[cfg(feature = "probe")]
-            if let Some(Err(e)) = &done { eprintln!("message {m:#x}: {e}"); }
-            let _ = done;
+            if let Some(done) = done { done.noted("The settings window could not do what was asked"); }
             if m == WM_SETTINGCHANGE && let Some(light) = with(|a| a.light()) { dress(h, light); }
         }
     }
     // Only what comes from the user or from us can bring news.
-    if matches!(m, WM_MOUSEFIRST..=WM_MOUSELAST | WM_KEYDOWN | WM_COMMAND | WM_APP..) { access::tell(h); }
+    if matches!(m, WM_MOUSEFIRST..=WM_MOUSELAST | WM_KEYDOWN | WM_SYSKEYDOWN | WM_COMMAND | WM_APP..) { access::tell(h); }
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
@@ -113,8 +117,11 @@ pub fn prepare_thread() -> Result<DispatcherQueueController> {
     unsafe {
         // So that screen readers are answered on this thread. Everything here belongs to it.
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: GetModuleHandleW(None)?.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
-        CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE })
+        let program = GetModuleHandleW(None)?.into();
+        // Number 1 is the icon of the program itself, for the title bar, the taskbar and Alt+Tab.
+        let icon = LoadIconW(Some(program), PCWSTR(1 as _)).unwrap_or_default();
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: program, hIcon: icon, lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        Ok(CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE })?)
     }
 }
 
@@ -143,7 +150,20 @@ pub fn fill(h: HWND, theme: Theme, store: Option<Store>, page: Option<Page>) -> 
     Ok(())
 }
 
+/// For the uninstaller: takes back what Windows and Claude Code know about this copy. Another copy keeps its own.
+fn leave() {
+    let Some(home) = update::home() else { return };
+    let (cards, hook) = (home.join(update::CARDS), home.join("claude-hook.exe"));
+    unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+    if autostart::program().is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(&cards)) { let _ = autostart::set(false, &cards); }
+    // Windows asks for this one. Whoever says no keeps a rule for a program that is no longer there.
+    phone::keep_out(&cards).noted("The way through the firewall for phones could not be closed again");
+    if claude::connect::is_with(&hook) { let _ = claude::connect::set(None, &hook, &Store::new().file("claude-settings-backup.json")); }
+}
+
 fn main() -> Result<()> {
+    update::answer_if_asked();
+    if std::env::args().nth(1).as_deref() == Some("leave") { leave(); return Ok(()) }
     #[cfg(feature = "probe")]
     if let Some(r) = probe::run(&std::env::args().skip(1).collect::<Vec<_>>()) { return r }
     unsafe {
@@ -152,9 +172,13 @@ fn main() -> Result<()> {
             let _ = SetForegroundWindow(h);
             return Ok(())
         }
+        journal::open("Settings");
+        journal::started(&["Started".into()]);
         let _queue = prepare_thread()?;
         let h = create(SIZE)?;
-        fill(h, Theme::read(), Some(Store::new()), None)?;
+        // After an update the user is back where they clicked.
+        let page = std::env::args().nth(1).filter(|a| a == "general").map(|_| Page::General);
+        fill(h, Theme::read(), Some(Store::new()), page)?;
         let _ = ShowWindow(h, SW_SHOWNORMAL);
         let _ = SetForegroundWindow(h);
         let mut m = MSG::default();

@@ -19,10 +19,10 @@ pub fn wheel(w: WPARAM) -> f32 { (w.0 >> 16) as u16 as i16 as f32 / WHEEL_DELTA 
 pub struct Mouse { inside: bool }
 
 impl Mouse {
-    /// `top`: how far below the upper edge of the window counting begins. After WM_LBUTTONUP the caller has to let go
+    /// `from`: how far from the upper left corner of the window counting begins. After WM_LBUTTONUP the caller has to let go
     /// of the mouse, but only once the click is done, because that sends WM_CAPTURECHANGED.
-    pub fn read(&mut self, h: HWND, m: u32, l: LPARAM, scale: f32, top: f32) -> Option<Pointer> {
-        let (x, y) = ((l.0 & 0xffff) as i16 as f32 / scale, (l.0 >> 16 & 0xffff) as i16 as f32 / scale - top);
+    pub fn read(&mut self, h: HWND, m: u32, l: LPARAM, scale: f32, from: (f32, f32)) -> Option<Pointer> {
+        let (x, y) = ((l.0 & 0xffff) as i16 as f32 / scale - from.0, (l.0 >> 16 & 0xffff) as i16 as f32 / scale - from.1);
         Some(match m {
             WM_MOUSEMOVE => {
                 if !std::mem::replace(&mut self.inside, true) {

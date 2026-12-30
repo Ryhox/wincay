@@ -19,10 +19,11 @@ pub fn all() -> Vec<Running> {
     all
 }
 
-/// Sessions without a person in front of them are left out.
+/// Sessions without a person in front of them are left out. `claude -p` calls itself interactive as well, also when
+/// we ask for the plan usage with it; only its entry point tells.
 fn read(text: &str) -> Option<Running> {
     let v: Value = serde_json::from_str(text).ok()?;
-    if v["kind"] != "interactive" { return None }
+    if v["kind"] != "interactive" || v["entrypoint"] == "sdk-cli" { return None }
     let name = v["name"].as_str().or_else(|| v["cwd"].as_str()?.rsplit(['\\', '/']).find(|p| !p.is_empty())).unwrap_or("Claude Code");
     Some(Running { pid: u32::try_from(v["pid"].as_u64()?).ok()?, name: name.into() })
 }
@@ -50,7 +51,11 @@ mod tests {
         let r = |t| read(t).map(|r| (r.pid, r.name));
         assert_eq!(r(r#"{"pid":7,"cwd":"C:\\code\\website","kind":"interactive","name":"Fix the login"}"#), Some((7, "Fix the login".into())));
         assert_eq!(r(r#"{"pid":7,"cwd":"C:\\code\\website\\","kind":"interactive"}"#), Some((7, "website".into())));
-        for other in [r#"{"pid":7,"cwd":"x","kind":"print"}"#, r#"{"kind":"interactive"}"#, "half a fi"] { assert_eq!(r(other), None, "{other}"); }
+        // Recorded from Claude Code 2.1.358 while it was asked for the plan usage.
+        let ours = r#"{"pid":7,"cwd":"C:\\Users\\me\\AppData\\Local\\Temp","kind":"interactive","entrypoint":"sdk-cli","name":"temp-a7"}"#;
+        let theirs = ours.replace("sdk-cli", "cli");
+        assert_eq!(r(&theirs), Some((7, "temp-a7".into())));
+        for other in [ours, r#"{"pid":7,"cwd":"x","kind":"print"}"#, r#"{"kind":"interactive"}"#, "half a fi"] { assert_eq!(r(other), None, "{other}"); }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The plan usage on the Claude card: a short row for each limit, right of the text. When a limit starts over is
 //! only in the overview, so that the card stays calm.
+use journal::Result;
 use crate::draw::Painter;
 use crate::look::{Face, Font, Look};
 use crate::meter::Gauge;
@@ -79,7 +80,7 @@ impl Numbers {
         b.set_wide(BAR.0)?;
         b.set(e.share)?;
         b.visual.SetOffset(v3(0.0, y + (STRONG.line - BAR.1) / 2.0))?;
-        self.visual.Children()?.InsertAtTop(&b.visual)
+        Ok(self.visual.Children()?.InsertAtTop(&b.visual)?)
     }
 
     /// Ends at `right`.
@@ -87,7 +88,7 @@ impl Numbers {
         let w = self.paint.measure(text, font)?.ceil() + 1.0;
         let v = self.paint.label(text, font, color, (w, font.line), scale)?;
         v.SetOffset(v3(right - w + 1.0, y))?;
-        self.visual.Children()?.InsertAtTop(&v)
+        Ok(self.visual.Children()?.InsertAtTop(&v)?)
     }
 }
 

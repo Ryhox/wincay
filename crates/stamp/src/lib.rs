@@ -1,26 +1,45 @@
-//! Writes the resources of a program: the name and version that Task Manager and the file properties show, and the
-//! manifest. A resource file is a few fixed bytes in front of each entry, so this needs no resource compiler, and
+//! Writes the resources of a program: the icon, name and version that Task Manager and the file properties show, and
+//! the manifest. A resource file is a few fixed bytes in front of each entry, so this needs no resource compiler, and
 //! the linker takes it as it is.
 use std::{env, fs, path::Path};
+
+/// For programs with windows.
+const MANIFEST: &[u8] = include_bytes!("../window.manifest");
+
+/// The flower in every size Windows asks for.
+const ICON: &[u8] = include_bytes!("../wincay.ico");
 
 const PRODUCT: &str = "Wincay";
 const LICENCE: &str = "Free software under the GNU GPL, version 3 or later";
 /// English (United States) in Unicode.
 const LANGUAGE: (u16, u16) = (0x0409, 0x04B0);
 
-/// For the build script of a program. `name` is what Task Manager shows.
-pub fn program(name: &str, manifest: Option<&str>) {
+/// For the build script of a program. `name` is what Task Manager shows, `windows`: it has some.
+pub fn program(name: &str, windows: bool) {
     println!("cargo:rerun-if-changed=build.rs");
     // Every resource file begins with an empty entry. Type 16 is the version, 24 a manifest.
     let mut all = entry(0, 0, &[]);
     all.extend(entry(16, 1, &version(name, &env::var("CARGO_PKG_VERSION").unwrap())));
-    if let Some(file) = manifest {
-        println!("cargo:rerun-if-changed={file}");
-        all.extend(entry(24, 1, &fs::read(file).expect("the manifest is missing")));
-    }
+    all.extend(icon(ICON));
+    if windows { all.extend(entry(24, 1, MANIFEST)); }
     let to = Path::new(&env::var("OUT_DIR").unwrap()).join("program.res");
     fs::write(&to, all).unwrap();
     println!("cargo:rustc-link-arg-bins={}", to.display());
+}
+
+/// An icon file is a list of pictures. In a program each picture is an entry of its own (type 3), and the list (type 14)
+/// names their numbers instead of their places in the file. The list is number 1, which the windows ask for.
+fn icon(file: &[u8]) -> Vec<u8> {
+    let count = u16::from_le_bytes([file[4], file[5]]);
+    let (mut list, mut all) = (file[..6].to_vec(), vec![]);
+    for (number, line) in (1..=count).zip(file[6..].as_chunks::<16>().0) {
+        let [size, at] = [8, 12].map(|i| u32::from_le_bytes(line[i..i + 4].try_into().unwrap()) as usize);
+        all.extend(entry(3, number, &file[at..at + size]));
+        list.extend(&line[..12]);
+        list.extend(number.to_le_bytes());
+    }
+    all.extend(entry(14, 1, &list));
+    all
 }
 
 fn entry(kind: u16, number: u16, data: &[u8]) -> Vec<u8> {

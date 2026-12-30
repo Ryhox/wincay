@@ -1,5 +1,6 @@
 //! What is playing, and which cover belongs to it. Plain logic, no Windows calls.
-use std::sync::Arc;
+use crate::sources::Source;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -16,6 +17,11 @@ pub struct Picture {
     /// Premultiplied BGRA.
     pub pixels: Vec<u8>,
 }
+
+impl Picture { pub fn new(side: u32, pixels: Vec<u8>) -> Self { Self { hash: hash(&pixels), side, pixels } } }
+
+/// Tells two pictures apart.
+pub fn hash(all: &[u8]) -> u64 { all.iter().fold(0xcbf29ce484222325, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3)) }
 
 #[derive(Clone)]
 pub enum Cover {
@@ -35,27 +41,59 @@ impl PartialEq for Cover {
     }
 }
 
+/// What comes after the last song.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Repeat { Off, All, One }
+
+impl Repeat { pub fn next(self) -> Self { match self { Self::Off => Self::All, Self::All => Self::One, Self::One => Self::Off } } }
+
+/// Where a song is, in milliseconds. Music apps say that every few seconds at most.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Time {
+    pub at: u64,
+    pub all: u64,
+    /// When it was there, since 1970.
+    pub since: u64,
+    /// 1: as fast as it was recorded.
+    pub rate: f32,
+    pub can_jump: bool,
+}
+
+impl Time {
+    pub fn now(&self, playing: bool, now: u64) -> u64 {
+        let gone = if playing { (now.saturating_sub(self.since) as f64 * self.rate as f64) as u64 } else { 0 };
+        (self.at + gone).min(self.all)
+    }
+
+    pub fn jumped(self, at: u64, now: u64) -> Self { Self { at: at.min(self.all), since: now, ..self } }
+    /// It is stopped, or goes on.
+    pub fn stopped(self, was_playing: bool, now: u64) -> Self { self.jumped(self.now(was_playing, now), now) }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Song {
     pub key: Key,
     pub cover: Cover,
+    /// Of the app it comes from. Only looked up while somebody can see it.
+    pub icon: Cover,
     pub playing: bool,
     pub can_previous: bool,
     pub can_toggle: bool,
     pub can_next: bool,
+    /// None: the app does not offer it. The same goes for the next two.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
+    pub time: Option<Time>,
+    /// What else plays or is paused.
+    pub others: Vec<Source>,
 }
 
 /// Stands in when nothing plays, so there is always something to look at in the settings.
 pub fn sample() -> Song {
-    const SIDE: i32 = 96;
-    // A sun over a line, in flat colours.
-    let pixels = (0..SIDE * SIDE).flat_map(|i| {
-        let (x, y) = (i % SIDE - 48, i / SIDE - 44);
-        let [r, g, b] = if y > 22 { [0x23, 0x4E, 0x57] } else if x * x + y * y < 26 * 26 { [0xF6, 0xE3, 0xBC] } else { [0xE0, 0x7A, 0x4F] };
-        [b, g, r, 255]
-    }).collect();
+    static PHOTO: OnceLock<Cover> = OnceLock::new();
+    let cover = PHOTO.get_or_init(|| crate::picture::cover(include_bytes!("../photos/cover.jpg")).map_or(Cover::Missing, |p| Cover::Ready(Arc::new(p)))).clone();
     let key = Key { title: "Your song".into(), artist: "Artist".into(), ..Default::default() };
-    Song { key, cover: Cover::Ready(Arc::new(Picture { hash: 1, side: SIDE as u32, pixels })), playing: true, can_previous: true, can_toggle: true, can_next: true }
+    Song { key, cover, icon: Cover::Missing, playing: true, can_previous: true, can_toggle: true, can_next: true, shuffle: None, repeat: None, time: None, others: vec![] }
 }
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
@@ -99,6 +137,31 @@ impl CoverGate {
     /// When the cover should be read again, if ever.
     pub fn next_read(&self, now: Duration) -> Option<Duration> {
         REREAD.iter().map(|&ms| self.since + MS(ms)).find(|&at| at > now)
+    }
+}
+
+/// A new song does not start further in than this. Until the app says something new, that is the time of the last one.
+const BEGINNING: u64 = 3000;
+
+/// Makes one steady time out of what the app says. Some only say it when something happens, and some still say the time of
+/// the last song when the next one has begun.
+#[derive(Default)]
+pub struct TimeGate { key: Key, stamp: u64, playing: bool, base: Option<Time> }
+
+impl TimeGate {
+    pub fn judge(&mut self, key: &Key, read: Option<Time>, playing: bool, now: u64) -> Option<Time> {
+        let Some(read) = read else { self.base = None; return None };
+        let fresh = std::mem::replace(&mut self.stamp, read.since) != read.since;
+        let other = *key != self.key;
+        if other { self.key = key.clone(); }
+        let was = std::mem::replace(&mut self.playing, playing);
+        let new = match self.base {
+            Some(_) if other && (!fresh || read.at > BEGINNING) => read.jumped(0, now),
+            Some(old) if !fresh => Time { all: read.all, rate: read.rate, can_jump: read.can_jump, ..if was == playing { old } else { old.stopped(was, now) } },
+            _ => read,
+        };
+        self.base = Some(new);
+        self.base
     }
 }
 
@@ -178,7 +241,35 @@ mod tests {
         assert_eq!(hash(&g.judge(MS(1200), &key("three", "C"), pic(3))), Some(3));
     }
 
-    /// Firefox clears the cover before it sends it again.
+    #[test]
+    fn time_goes_on_between_two_reports() {
+        let t = Time { at: 1000, all: 5000, since: 10_000, rate: 2.0, can_jump: true };
+        assert_eq!((t.now(true, 11_000), t.now(false, 11_000), t.now(true, 90_000)), (3000, 1000, 5000));
+        assert_eq!(t.stopped(true, 11_000).now(false, 90_000), 3000);
+    }
+
+    #[test]
+    fn an_app_may_say_nothing_new_when_it_is_paused() {
+        let (mut g, one) = (TimeGate::default(), key("one", "A"));
+        let said = Some(Time { at: 0, all: 60_000, since: 1000, rate: 1.0, can_jump: true });
+        g.judge(&one, said, true, 1000);
+        assert_eq!(g.judge(&one, said, false, 11_000).unwrap().now(false, 50_000), 10_000);
+        assert_eq!(g.judge(&one, said, true, 50_000).unwrap().now(true, 51_000), 11_000);
+    }
+
+    #[test]
+    fn a_new_song_begins_at_the_beginning() {
+        let mut g = TimeGate::default();
+        let said = |at, since| Some(Time { at, all: 60_000, since, rate: 1.0, can_jump: true });
+        assert_eq!(g.judge(&key("one", "A"), said(40_000, 1000), true, 1000).unwrap().at, 40_000, "the player was opened in the middle");
+        let two = key("two", "A");
+        assert_eq!(g.judge(&two, said(40_000, 1000), true, 2000).unwrap().now(true, 2000), 0, "still the time of the old one");
+        assert_eq!(g.judge(&two, said(100, 2050), true, 2100).unwrap().at, 100);
+        assert_eq!(g.judge(&two, said(30_000, 9000), true, 9000).unwrap().at, 30_000, "somebody jumped");
+        assert_eq!(g.judge(&two, None, true, 9000), None);
+    }
+
+    /// Some clear the cover before they send it again.
     #[test]
     fn cover_that_vanishes_for_the_same_song_stays() {
         let mut g = CoverGate::default();

@@ -1,6 +1,8 @@
 //! Draws text, icons and covers into surfaces that dwm.exe then moves and fades.
 //! Uses the software device (WARP): loading the graphics driver would cost about 54 MB.
+use journal::{Error, Result};
 use crate::backdrop;
+use crate::glyph;
 use crate::look::{Face, Font};
 use crate::settings::Background;
 use crate::song::Picture;
@@ -36,6 +38,9 @@ pub struct Line<'a> {
     /// The text is repeated after this distance, so it can scroll round.
     pub again: Option<f32>,
 }
+
+/// A soft curve through some points, and what lies below it.
+pub struct Curve<'a> { pub points: &'a [(f32, f32)], pub line: Option<Color>, pub below: Option<Color> }
 
 pub struct Painter {
     pub c: Compositor,
@@ -131,6 +136,11 @@ impl Painter {
 
     /// One word in the middle of a box, or an icon.
     pub fn word(&self, text: &str, font: Font, color: Color, (w, h): (f32, f32), scale: f32) -> Result<CompositionSurfaceBrush> {
+        if let Some(own) = (font.face == Face::Icon).then(|| glyph::lines(text)).flatten() {
+            let (by, left, top) = (font.size / glyph::SIDE, (w - font.size) / 2.0, (h - font.size) / 2.0);
+            let there: Vec<Vec<_>> = own.iter().map(|l| l.iter().map(|(x, y)| (left + x * by, top + y * by)).collect()).collect();
+            return self.strokes(&there, glyph::THICK * by, color, (w, h), scale)
+        }
         if font.face == Face::Icon { return self.text(text, font, color, (w, h), scale) }
         let layout = self.layout(text, font, w, font.line, false)?;
         // On whole pixels, like all other text.
@@ -142,28 +152,91 @@ impl Painter {
         })
     }
 
+    pub fn dot(&self, side: f32, color: Color, scale: f32) -> Result<CompositionSurfaceBrush> {
+        let r = side / 2.0;
+        self.surface((side, side), scale, |dc| unsafe { dc.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { x: r, y: r }, radiusX: r, radiusY: r }, &dc.CreateSolidColorBrush(&d2d(color), None)?); Ok(()) })
+    }
+
     /// A filled outline from a box of `side`, stretched to a square of `to`.
     pub fn outline(&self, corners: &[(f32, f32)], side: f32, color: Color, to: f32, scale: f32) -> Result<CompositionSurfaceBrush> {
-        let all: Vec<_> = corners.iter().map(|(x, y)| Vector2 { x: x * to / side, y: y * to / side }).collect();
-        let (Some(first), shape) = (all.first(), unsafe { self.d2.CreatePathGeometry()? }) else { return Err(Error::empty()) };
-        unsafe {
+        let all: Vec<_> = corners.iter().map(|(x, y)| (x * to / side, y * to / side)).collect();
+        self.outlines(&[all], color, (to, to), scale)
+    }
+
+    /// A line through these points, with round ends and corners.
+    pub fn strokes(&self, all: &[Vec<(f32, f32)>], thick: f32, color: Color, (w, h): (f32, f32), scale: f32) -> Result<CompositionSurfaceBrush> {
+        self.surface((w, h), scale, |dc| unsafe {
+            let shape = self.d2.CreatePathGeometry()?;
             let sink = shape.Open()?;
-            sink.BeginFigure(*first, D2D1_FIGURE_BEGIN_FILLED);
-            sink.AddLines(&all);
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            for line in all {
+                let points: Vec<_> = line.iter().map(|&(x, y)| Vector2 { x, y }).collect();
+                let Some(first) = points.first() else { continue };
+                sink.BeginFigure(*first, D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddLines(&points);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
             sink.Close()?;
-        }
-        self.surface((to, to), scale, |dc| unsafe { dc.FillGeometry(&shape, &dc.CreateSolidColorBrush(&d2d(color), None)?, None); Ok(()) })
+            let round = self.d2.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 1.0, ..Default::default() }, None)?;
+            dc.DrawGeometry(&shape, &dc.CreateSolidColorBrush(&d2d(color), None)?, thick, &round);
+            Ok(())
+        })
+    }
+    pub fn outlines(&self, all: &[Vec<(f32, f32)>], color: Color, size: (f32, f32), scale: f32) -> Result<CompositionSurfaceBrush> {
+        self.surface(size, scale, |dc| unsafe {
+            let ink = dc.CreateSolidColorBrush(&d2d(color), None)?;
+            for corners in all {
+                let points: Vec<_> = corners.iter().map(|&(x, y)| Vector2 { x, y }).collect();
+                let (Some(first), shape) = (points.first(), self.d2.CreatePathGeometry()?) else { continue };
+                let sink = shape.Open()?;
+                sink.BeginFigure(*first, D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLines(&points);
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                dc.FillGeometry(&shape, &ink, None);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn curves(&self, all: &[Curve], (w, h): (f32, f32), scale: f32) -> Result<CompositionSurfaceBrush> {
+        let at = |(x, y): (f32, f32)| Vector2 { x, y };
+        let shape = |points: &[(f32, f32)], filled: bool| -> Result<ID2D1PathGeometry1> {
+            let (Some(first), Some(last)) = (points.first(), points.last()) else { return Err(Error::empty()) };
+            unsafe {
+                let shape = self.d2.CreatePathGeometry()?;
+                let sink = shape.Open()?;
+                sink.BeginFigure(at(if filled { (first.0, h) } else { *first }), if filled { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+                if filled { sink.AddLine(at(*first)); }
+                for p in points.windows(2) {
+                    // Level at every point, so it never swings beyond them.
+                    let middle = (p[0].0 + p[1].0) / 2.0;
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: at((middle, p[0].1)), point2: at((middle, p[1].1)), point3: at(p[1]) });
+                }
+                if filled { sink.AddLine(at((last.0, h))); }
+                sink.EndFigure(if filled { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+                sink.Close()?;
+                Ok(shape)
+            }
+        };
+        self.surface((w, h), scale, |dc| unsafe {
+            for c in all {
+                if let Some(color) = c.below { dc.FillGeometry(&shape(c.points, true)?, &dc.CreateSolidColorBrush(&d2d(color), None)?, None); }
+                if let Some(color) = c.line { dc.DrawGeometry(&shape(c.points, false)?, &dc.CreateSolidColorBrush(&d2d(color), None)?, 1.5, None); }
+            }
+            Ok(())
+        })
     }
 
     pub fn line(&self, line: &Line, (w, h): (f32, f32), scale: f32) -> Result<CompositionSurfaceBrush> {
         let base = line.spans.first().map_or(0.0, |s| s.1.font.base());
         let brush = self.surface((w, h), scale, |dc| unsafe {
             for (at, s) in line.spans {
-                let layout = self.layout(s.text, s.font, LONGEST, h, false)?;
+                // An icon stands in the middle of its own box and of the line.
+                let icon = s.font.face == Face::Icon;
+                let layout = self.layout(s.text, s.font, if icon { s.font.size } else { LONGEST }, h, false)?;
                 let ink = dc.CreateSolidColorBrush(&d2d(s.color), None)?;
                 for x in [Some(0.0), line.again].into_iter().flatten() {
-                    dc.DrawTextLayout(Vector2 { x: line.lead + at + x, y: base - s.font.base() }, &layout, &ink, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                    dc.DrawTextLayout(Vector2 { x: line.lead + at + x, y: if icon { 0.0 } else { base - s.font.base() } }, &layout, &ink, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
                 }
             }
             Ok(())

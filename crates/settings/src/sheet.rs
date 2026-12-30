@@ -1,14 +1,15 @@
 //! Lays out a page from its rows: groups, names, controls, and the part under "Advanced".
+use journal::Result;
 use crate::faces::*;
 use crate::model::Model;
 use crate::picture::small_timers;
-use crate::rows::{self, Colors, Edge, Group, One, Own, Part, Row, Tile};
+use crate::rows::{self, Colors, Edge, Group, Here, One, Own, Part, Row, Tile};
 use crate::small::Small;
 use crate::spot::*;
 use crate::ui::*;
 use kit::look::solid;
 use kit::screens::Monitor;
-use kit::settings::{self, Kind, Rgb, Settings};
+use kit::settings::{self, Form, Kind, Rgb, Settings, Sign};
 use kit::spring::{FX, GLIDE};
 use kit::stack::Which;
 use std::rc::Rc;
@@ -81,7 +82,7 @@ impl Fold {
             self.card.SetSize(v2(self.wide, card))?;
             self.clip.SetBottomInset(hidden)?;
             self.tail.SetOffset(v3(0.0, -hidden))?;
-            return self.arrow.SetRotationAngleInDegrees(turned);
+            return Ok(self.arrow.SetRotationAngleInDegrees(turned)?);
         }
         ui.spring(&self.panel, h!("Size.Y"), panel, GLIDE)?;
         ui.spring(&self.card, h!("Size.Y"), card, GLIDE)?;
@@ -104,7 +105,7 @@ impl Sheet {
 pub struct Pen<'a> {
     pub ui: &'a Ui,
     pub window: HWND,
-    pub monitors: &'a [Monitor],
+    pub here: &'a Here,
     /// Width of the column.
     pub w: f32,
     pub y: f32,
@@ -122,8 +123,8 @@ pub struct Pen<'a> {
 }
 
 impl<'a> Pen<'a> {
-    pub fn new(ui: &'a Ui, window: HWND, monitors: &'a [Monitor], w: f32) -> Result<Self> {
-        Ok(Self { ui, window, monitors, w, y: 0.0, to: ui.group((0.0, 0.0))?, spots: vec![], cards: vec![], states: vec![], edges: vec![], group: 100, folds: vec![], inside: None, extra: false, indent: 0.0 })
+    pub fn new(ui: &'a Ui, window: HWND, here: &'a Here, w: f32) -> Result<Self> {
+        Ok(Self { ui, window, here, w, y: 0.0, to: ui.group((0.0, 0.0))?, spots: vec![], cards: vec![], states: vec![], edges: vec![], group: 100, folds: vec![], inside: None, extra: false, indent: 0.0 })
     }
 
     /// Everything until the next call belongs together for the arrow keys.
@@ -171,26 +172,26 @@ impl<'a> Pen<'a> {
         let left = PAD + self.indent;
         let beside = self.w - left - PAD - right - if right > 0.0 { 16.0 } else { 0.0 };
         // If the name has no room beside the control, the control goes below it.
-        let stacked = cw > 0.0 && beside < ui.wide(r.title, BODY)?.max(150.0);
+        let stacked = cw > 0.0 && beside < ui.wide(&r.title, BODY)?.max(150.0);
         let tw = if stacked { self.w - left - PAD - REVERT - 8.0 } else { beside };
-        let hint = if r.hint.is_empty() { 0.0 } else { ui.paint.height(r.hint, SMALL, tw)?.ceil() };
+        let hint = if r.hint.is_empty() { 0.0 } else { ui.paint.height(&r.hint, SMALL, tw)?.ceil() };
         let text = 20.0 + hint;
         let h = if stacked { 12.0 + text + 8.0 + ch + 12.0 } else { (text.max(ch) + 20.0).max(52.0) };
         let place = Rect::new(0.0, self.y, self.w, h);
         let ty = self.y + if stacked { 12.0 } else { (h - text) / 2.0 };
-        add(&self.to, &[&ui.text(r.title, BODY, ui.theme.text, Rect::new(left, ty, tw, 20.0))?])?;
-        if hint > 0.0 { add(&self.to, &[&ui.text(r.hint, SMALL, ui.theme.quiet, Rect::new(left, ty + 20.0, tw, hint))?])?; }
+        add(&self.to, &[&ui.text(&r.title, BODY, ui.theme.text, Rect::new(left, ty, tw, 20.0))?])?;
+        if hint > 0.0 { add(&self.to, &[&ui.text(&r.hint, SMALL, ui.theme.quiet, Rect::new(left, ty + 20.0, tw, hint))?])?; }
         let at = if stacked { Rect::new(left, self.y + h - 12.0 - ch, cw, ch) } else { Rect::new(self.w - PAD - dot - cw, self.y + (h - ch) / 2.0, cw, ch) };
         let first = self.spots.len();
         if matches!(r.part, Part::Note) { self.spot(Spot::read(format!("{}. {}", r.title, r.hint), Role::Text, Layer::Sheet, place)); }
-        self.part(r.title, r.part, at)?;
+        self.part(&r.title, r.part, at)?;
         if let Some(e) = r.edge {
             let d = Rect::new(at.x + at.w + 4.0, at.y + (at.h - DOT) / 2.0, DOT, DOT);
             let (face, g, get) = (Dot::new(ui, &self.to, d)?, self.next_group(), e.colors.get);
-            self.spot(Spot::new(format!("{}: colour of the edge", r.title), Role::Button, Layer::Sheet, g, d, Act::Go(Go::Colors(self.edges.len())), face).state(move |m| State::Text(get(m).into())));
+            self.spot(Spot::new(format!("{}: colour of the sign", r.title), Role::Button, Layer::Sheet, g, d, Act::Go(Go::Colors(self.edges.len())), face).state(move |m| State::Text(get(m).into())));
             self.edges.push((e, self.states.len() - 1, d));
         }
-        for s in &mut self.spots[first..] { s.help = r.hint.into(); }
+        for s in &mut self.spots[first..] { s.help = r.hint.to_string(); }
         if let Some(Own { changed, reset }) = r.own {
             let b = Rect::new(if stacked { self.w - PAD - REVERT } else { at.x - 8.0 - REVERT }, if stacked { self.y + 8.0 } else { self.y + (h - REVERT) / 2.0 }, REVERT, REVERT);
             let face = Revert::new(ui, &self.to, b)?;
@@ -210,6 +211,8 @@ impl<'a> Pen<'a> {
             Part::Colors(c) => (c.some.len() as f32 * 36.0 + 92.0, 32.0),
             Part::Monitors(_) => { let (w, h, _) = self.map(); (w, h) }
             Part::Buttons(all) => (sum(all.iter().map(|b| Ok(self.ui.wide(b.0, BODY)? + 32.0)).collect(), 8.0)?, 32.0),
+            Part::Typed(w, ..) => (*w, 32.0),
+            Part::Keys(..) | Part::Folder(_) => (208.0, 32.0),
             Part::Note | Part::Tiles(_) => (0.0, 0.0),
         })
     }
@@ -241,7 +244,7 @@ impl<'a> Pen<'a> {
             }
             Part::Monitors(list) => {
                 let (_, _, tiles) = self.map();
-                for (t, m) in tiles.into_iter().zip(self.monitors) { self.monitor(t.moved(at.x, at.y), m, group, list)?; }
+                for (t, m) in tiles.into_iter().zip(&self.here.monitors) { self.monitor(t.moved(at.x, at.y), m, group, list)?; }
             }
             Part::Buttons(all) => {
                 let mut x = at.x;
@@ -250,6 +253,18 @@ impl<'a> Pen<'a> {
                     self.button(name, Rect::new(x, at.y, w, 32.0), go, false)?;
                     x += w + 8.0;
                 }
+            }
+            Part::Typed(_, get, set) => {
+                let face = Field::new(ui, &self.to, at)?;
+                self.spot(Spot::new(title, Role::Field, Layer::Sheet, group, at, Act::Type(Box::new(set)), face).state(move |m| State::Text(get(m))));
+            }
+            Part::Keys(get, set) => {
+                let face = Field::new(ui, &self.to, at)?;
+                self.spot(Spot::new(title, Role::Field, Layer::Sheet, group, at, Act::Keys(Box::new(set)), face).state(move |m| State::Text(get(m).map_or("None".into(), String::from))));
+            }
+            Part::Folder(get) => {
+                let face = Field::new(ui, &self.to, at)?;
+                self.spot(Spot::new(title, Role::Field, Layer::Sheet, group, at, Act::Go(Go::Folder), face).state(move |m| State::Text(get(m))));
             }
             // Has no row of its own, see `tiles`.
             Part::Note | Part::Tiles(_) => {}
@@ -300,7 +315,7 @@ impl<'a> Pen<'a> {
 
     /// The monitors as they stand on the desk, in small.
     fn map(&self) -> (f32, f32, Vec<Rect>) {
-        let all = || self.monitors.iter().map(|m| m.rect);
+        let all = || self.here.monitors.iter().map(|m| m.rect);
         let (l, t) = (all().map(|r| r.left).min().unwrap_or(0), all().map(|r| r.top).min().unwrap_or(0));
         let (w, h) = ((all().map(|r| r.right).max().unwrap_or(1) - l) as f32, (all().map(|r| r.bottom).max().unwrap_or(1) - t) as f32);
         let k = (260.0 / w).min(92.0 / h);
@@ -319,7 +334,7 @@ impl<'a> Pen<'a> {
         add(&self.to, &[&on])?;
         add(&on, &[&ui.label(&number, STRONG, t.on_accent, x, r.y + r.h / 2.0)?])?;
         let face = Flat::new(ui, &self.to, r, 4.0)?.chosen(&on)?;
-        let all: Vec<_> = self.monitors.iter().map(|m| (settings::Monitor { id: m.id, name: m.name.clone() }, m.main)).collect();
+        let all: Vec<_> = self.here.monitors.iter().map(|m| (settings::Monitor { id: m.id, name: m.name.clone() }, m.main)).collect();
         let (id, main) = (m.id, m.main);
         let name = format!("{} {}", rows::monitor_name(m), m.name);
         self.spot(Spot::new(name.trim(), Role::Check, Layer::Sheet, group, r, Act::Set(Box::new(move |m| choose(list(m), &all, id))), face)
@@ -344,11 +359,11 @@ impl<'a> Pen<'a> {
         Ok(())
     }
 
-    /// A real card in small, on a piece of taskbar.
-    pub fn small(&mut self, r: Rect, which: Which, m: &Model, style: impl Fn(&Settings) -> Settings + 'static) -> Result<()> {
+    /// A real card in small, on a piece of taskbar. `news`: see `Tile`.
+    pub fn small(&mut self, r: Rect, (which, news): (Which, bool), m: &Model, style: impl Fn(&Settings) -> Settings + 'static) -> Result<()> {
         let ui = self.ui;
         add(&self.to, &[&ui.plate(r, 8.0, Color { A: 255, ..ui.theme.bar })?.visual])?;
-        self.cards.push(Small::new(ui, small_timers(self.window, self.cards.len()), &self.to, r, which, m, style)?);
+        self.cards.push(Small::new(ui, small_timers(self.window, self.cards.len()), &self.to, r, (which, news), m, style)?);
         Ok(())
     }
 
@@ -406,30 +421,33 @@ impl<'a> Pen<'a> {
         Ok(places)
     }
 
-    /// One of the two choices on top of a card's page: its name, and a drawing for every option.
+    /// One of the two choices on top of a card's page: its name, and the real card in small for every option.
     fn tiles(&mut self, r: Row, m: &Model) -> Result<Rect> {
         let (ui, group, from) = (self.ui, self.next_group(), self.y);
         self.states.push(None);
-        add(&self.to, &[&ui.label(r.title, STRONG, ui.theme.text, 0.0, from + 10.0)?])?;
-        self.spot(Spot::read(r.title, Role::Heading, Layer::Sheet, Rect::new(0.0, from, self.w - REVERT, 20.0)));
+        add(&self.to, &[&ui.label(&r.title, BODY, ui.theme.text, PAD, from + 10.0)?])?;
+        add(&self.to, &[&ui.label(&r.hint, SMALL, ui.theme.quiet, PAD + ui.wide(&r.title, BODY)? + 12.0, from + 10.0)?])?;
+        let mut heading = Spot::read(r.title.to_string(), Role::Heading, Layer::Sheet, Rect::new(PAD, from, self.w - 2.0 * PAD - REVERT, 20.0));
+        heading.help = r.hint.to_string();
+        self.spot(heading);
         if let Some(Own { changed, reset }) = r.own {
-            let b = Rect::new(self.w - REVERT, from - 4.0, REVERT, REVERT);
+            let b = Rect::new(self.w - PAD - REVERT, from - 4.0, REVERT, REVERT);
             let face = Revert::new(ui, &self.to, b)?;
             let g = self.next_group();
             self.spot(Spot::new(format!("Reset {}", r.title), Role::Button, Layer::Sheet, g, b, Act::Set(Box::new(reset)), face).state(move |m| State::On(changed(m))));
         }
-        self.y += 28.0;
+        self.y += 16.0;
         let Part::Tiles(all) = r.part else { return Ok(Rect::new(0.0, from, self.w, 20.0)) };
         let gap = 12.0;
         let w = (self.w - 24.0 - gap * (all.len() - 1) as f32) / all.len() as f32;
-        for (i, Tile { one: One { name, on, set }, which }) in all.into_iter().enumerate() {
+        for (i, Tile { one: One { name, on, set }, which, news }) in all.into_iter().enumerate() {
             let at = Rect::new(12.0 + i as f32 * (w + gap), self.y + 12.0, w, 56.0);
             let spoken = format!("{}: {name}", r.title);
             let set: Rc<dyn Fn(&mut Model)> = set.into();
             let put = set.clone();
             // What the card would look like if this were chosen.
             let style = move |s: &Settings| { let mut m = Model { settings: s.clone(), ..Default::default() }; put(&mut m); m.settings };
-            self.picture(&spoken, &name, at, which, m, group, style, on, Box::new(move |m| set(m)))?;
+            self.picture(&spoken, &name, at, (which, news), m, group, style, on, Box::new(move |m| set(m)))?;
         }
         self.y += TILE + 24.0;
         Ok(Rect::new(0.0, from, self.w, self.y - from))
@@ -437,7 +455,7 @@ impl<'a> Pen<'a> {
 
     /// A choice shown as the real card in small, with its name below. `r` is the card.
     #[allow(clippy::too_many_arguments)]
-    fn picture(&mut self, spoken: &str, name: &str, r: Rect, which: Which, m: &Model, group: usize, style: impl Fn(&Settings) -> Settings + 'static, on: Box<dyn Fn(&Model) -> bool>, set: Box<dyn Fn(&mut Model)>) -> Result<()> {
+    fn picture(&mut self, spoken: &str, name: &str, r: Rect, which: (Which, bool), m: &Model, group: usize, style: impl Fn(&Settings) -> Settings + 'static, on: Box<dyn Fn(&Model) -> bool>, set: Box<dyn Fn(&mut Model)>) -> Result<()> {
         let ui = self.ui;
         self.small(r, which, m, style)?;
         let ring = ui.ring(r.inset(-3.0), 11.0, 2.0, ui.theme.accent)?;
@@ -448,15 +466,20 @@ impl<'a> Pen<'a> {
         Ok(())
     }
 
-    /// The first choice there is: our own style or Windows' style.
+    /// The first choices there are: our own style or Windows' style, and where a card behind says that it has news.
     pub fn styles(&mut self, m: &Model) -> Result<()> {
+        self.pair([(Kind::Own, "Our own style"), (Kind::Windows, "Windows style")], false, m, |f| &mut f.kind)?;
+        self.pair([(Sign::Beside, "News beside the card"), (Sign::Behind, "News behind the card")], true, m, |f| &mut f.sign)
+    }
+
+    fn pair<T: Copy + PartialEq + 'static>(&mut self, two: [(T, &str); 2], news: bool, m: &Model, field: fn(&mut Form) -> &mut T) -> Result<()> {
         let group = self.next_group();
         let gap = 10.0;
         let w = (self.w - gap) / 2.0;
-        for (i, (kind, name)) in [(Kind::Own, "Our own style"), (Kind::Windows, "Windows style")].into_iter().enumerate() {
+        for (i, (value, name)) in two.into_iter().enumerate() {
             let r = Rect::new(i as f32 * (w + gap), self.y, w, 56.0);
-            let style = move |s: &Settings| { let mut s = s.clone(); s.form.kind = kind; s };
-            self.picture(name, name, r, Which::Music, m, group, style, Box::new(move |m| m.settings.form.kind == kind), Box::new(move |m| m.settings.form.kind = kind))?;
+            let style = move |s: &Settings| { let mut s = s.clone(); *field(&mut s.form) = value; s };
+            self.picture(name, name, r, (Which::Music, news), m, group, style, Box::new(move |m| *field(&mut m.settings.form.clone()) == value), Box::new(move |m| *field(&mut m.settings.form) = value))?;
         }
         self.y += TILE + GAP;
         Ok(())
@@ -481,34 +504,32 @@ fn choose(chosen: &mut Vec<settings::Monitor>, all: &[(settings::Monitor, bool)]
 /// A page with settings. `open` says which "Advanced" parts were open before.
 pub fn page(mut pen: Pen, page: Page, m: &Model, open: &[bool]) -> Result<Sheet> {
     let mut groups: Vec<(Group, Vec<Row>)> = vec![];
-    for r in rows::rows(page, pen.monitors) { match groups.last_mut() { Some((g, all)) if *g == r.group => all.push(r), _ => groups.push((r.group, vec![r])) } }
+    for r in rows::rows(page, pen.here) { match groups.last_mut() { Some((g, all)) if *g == r.group => all.push(r), _ => groups.push((r.group, vec![r])) } }
     let root = pen.to.clone();
     let mut places = vec![];
     for (group, all) in groups {
         let (rare, common): (Vec<Row>, Vec<Row>) = all.into_iter().partition(|r| r.advanced);
         if let Some((text, note)) = group.heading(page) { pen.heading(text, note)?; }
-        let choice = common.first().filter(|r| matches!(r.part, Part::Tiles(_))).map(|r| r.title);
+        let choice = matches!(common.first(), Some(Row { part: Part::Tiles(_), .. }));
         // A section without anything rare is drawn in one go.
-        if rare.is_empty() && choice.is_none() {
+        if rare.is_empty() && !choice {
             for rect in pen.rows(common)? { places.push(pen.at(rect)); }
             continue;
         }
-        let holds = if group == Group::States { "What each state does".to_string() } else { rare.iter().filter(|r| r.when.is_none()).map(|r| r.title).collect::<Vec<_>>().join(", ") };
-        let section = choice.or(group.heading(page).map(|h| h.0)).unwrap_or_default();
-        let top = if choice.is_some() {
-            // The heading of a choice stands above the card as well. The pictures come first, plain rows below it.
-            let at = pen.y;
-            let mut common = common.into_iter();
-            if let Some(r) = common.next() { let rect = pen.tiles(r, m)?; places.push(pen.at(rect)); }
-            for rect in pen.items(common.collect())? { places.push(pen.at(rect)); }
+        let holds = if group == Group::States { "What each state does".to_string() } else { rare.iter().filter(|r| r.when.is_none()).map(|r| &*r.title).collect::<Vec<_>>().join(", ") };
+        let section = group.heading(page).map(|h| h.0).unwrap_or_default();
+        let top = pen.y;
+        if choice {
+            // The pictures come first, plain rows below them.
+            pen.y += 12.0;
+            let (pictures, plain): (Vec<Row>, Vec<Row>) = common.into_iter().partition(|r| matches!(r.part, Part::Tiles(_)));
+            for r in pictures { let rect = pen.tiles(r, m)?; places.push(pen.at(rect)); }
+            for rect in pen.items(plain)? { places.push(pen.at(rect)); }
             pen.y += 4.0;
-            at + 28.0
         } else {
-            let top = pen.y;
             pen.y += 4.0;
             for rect in pen.items(common)? { places.push(pen.at(rect)); }
-            top
-        };
+        }
         if rare.is_empty() {
             pen.card(top)?;
             pen.y += GAP;
@@ -517,8 +538,7 @@ pub fn page(mut pen: Pen, page: Page, m: &Model, open: &[bool]) -> Result<Sheet>
         let was = open.get(pen.folds.len()).copied().unwrap_or(false);
         places.extend(pen.fold(section, &holds, top, rare, m, was)?);
     }
-    // Only a card's page has something of its own to reset.
-    if matches!(page, Page::Music | Page::Claude) {
+    if page != Page::General {
         let w = pen.ui.wide("Reset this page", BODY)? + 32.0;
         pen.button("Reset this page", Rect::new(0.0, pen.y, w, 32.0), Go::ResetPage, false)?;
         pen.y += 32.0 + GAP;

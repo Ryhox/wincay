@@ -1,5 +1,5 @@
-//! Where a card may sit on a taskbar, and on which monitors. Plain arithmetic, no Windows calls.
-use crate::settings::{Arrange, Buttons, Covered, Id, Place, Unplugged};
+//! How a card uses its width, and on which monitors it shows. Plain arithmetic, no Windows calls.
+use crate::settings::{Arrange, Buttons, Covered, Id, Music, Place, Sign, Unplugged};
 
 /// Sizes in DIP (pixels at 100% scale).
 pub const EDGE: f32 = 8.0;
@@ -12,28 +12,6 @@ pub const PAD: f32 = 8.0;
 const SIDE: f32 = 10.0;
 /// Below this, a title would be too short to read.
 const MIN_TEXT: f32 = 60.0;
-
-/// A taskbar in physical pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Bar {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-    /// Left edge of the Start button, if known.
-    pub start: Option<i32>,
-    pub scale: f32,
-}
-
-/// Free width in DIP for a card at the left end, at most `most`. Taskbar icons always win.
-pub fn room(bar: &Bar, most: f32) -> f32 {
-    let (w, h) = (bar.right - bar.left, bar.bottom - bar.top);
-    let Some(start) = bar.start else { return 0.0 };
-    // Side taskbars and left-aligned icons leave no room at the left end.
-    if w <= h || start < bar.left || start > bar.right { return 0.0 }
-    let free = (start - bar.left) as f32 / bar.scale - EDGE - GAP;
-    if free < COVER_ONLY { 0.0 } else { free.min(most) }
-}
 
 /// Between the last button and the right edge of the card.
 const END: f32 = 4.0;
@@ -64,6 +42,17 @@ pub fn layout(room: f32, text: f32, buttons: Buttons, arrange: Arrange) -> Layou
             if space < row { small } else { let text = text.min(space).max(row); Layout { width: TEXT_X + text + SIDE, text, buttons: true } }
         }
     }
+}
+
+/// Where the sign for news can go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spot { Beside, Below, Behind }
+
+/// The room for the card, and where the sign for news goes. Its place beside the card is kept free all the time, so that
+/// the card never gets smaller because of it.
+pub fn with_sign(room: f32, wish: Sign, m: &Music) -> (f32, Spot) {
+    let rest = room - crate::disc::WIDE;
+    if wish == Sign::Behind { (room, Spot::Behind) } else if layout(rest, MIN_TEXT, m.buttons, m.arrange).text >= MIN_TEXT { (rest, Spot::Beside) } else { (room, Spot::Below) }
 }
 
 /// Where the row of buttons begins, in a card of this width.
@@ -98,8 +87,6 @@ mod tests {
     use super::*;
     use crate::settings::Monitor;
 
-    const MOST: f32 = 320.0;
-    const BOTH: [Arrange; 2] = [Arrange::Beside, Arrange::Below];
     const NOWHERE: [u64; 0] = [];
 
     fn on(chosen: &[u64], covered: &[u64], when: Covered, unplugged: Unplugged) -> Vec<u64> {
@@ -135,41 +122,6 @@ mod tests {
         assert_eq!(on(&[1, 4], &[], Covered::Free, Unplugged::Main), [1], "one of the chosen ones is still there");
     }
 
-    fn bar(left: i32, w: i32, start: i32, scale: f32) -> Bar {
-        Bar { left, top: 0, right: left + w, bottom: (48.0 * scale) as i32, start: Some(start), scale }
-    }
-
-    #[test]
-    fn my_two_monitors_have_full_room() {
-        assert_eq!(room(&bar(0, 1920, 805, 1.0), MOST), MOST);
-        assert_eq!(room(&bar(-1080, 1080, -695, 1.0), MOST), MOST);
-    }
-
-    /// MF-073: the player must never cover taskbar icons.
-    #[test]
-    fn never_reaches_the_start_button() {
-        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
-            for w in [1080, 1920, 3840] {
-                for icons in 0..60 {
-                    let used = ((45 + icons * 44) as f32 * scale) as i32;
-                    let start = ((w - used) / 2).max(0);
-                    let b = bar(0, w, start, scale);
-                    for (text, how) in [0.0, 30.0, 500.0].into_iter().flat_map(|t| BOTH.map(|a| (t, a))) {
-                        let card = layout(room(&b, MOST), text, Buttons::Large, how).width;
-                        if card > 0.0 { assert!((EDGE + card) * scale <= start as f32, "{b:?} {card}"); }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn unknown_left_aligned_or_vertical_means_no_card() {
-        assert_eq!(room(&Bar { start: None, ..bar(0, 1920, 0, 1.0) }, MOST), 0.0);
-        assert_eq!(room(&bar(0, 1920, 0, 1.0), MOST), 0.0);
-        assert_eq!(room(&Bar { left: 0, top: 0, right: 48, bottom: 1080, start: Some(0), scale: 1.0 }, MOST), 0.0);
-    }
-
     #[test]
     fn short_space_costs_text_first_then_buttons() {
         let l = |room, text| { let l = layout(room, text, Buttons::Small, Arrange::Beside); (l.width, l.text, l.buttons) };
@@ -180,6 +132,20 @@ mod tests {
         assert_eq!(l(120.0, 900.0), (40.0, 0.0, false));
         assert_eq!(l(30.0, 900.0), (0.0, 0.0, false));
         assert_eq!(l(320.0, 20.0), (162.0, 20.0, true), "a very short title is fine");
+    }
+
+    #[test]
+    fn the_sign_goes_below_where_the_title_would_not_fit_beside_it() {
+        let m = Music::default();
+        assert_eq!(with_sign(751.0, Sign::Beside, &m), (705.0, Spot::Beside));
+        assert_eq!(with_sign(331.0, Sign::Beside, &m), (285.0, Spot::Beside));
+        assert_eq!(with_sign(331.0, Sign::Behind, &m), (331.0, Spot::Behind));
+        assert_eq!(with_sign(230.0, Sign::Beside, &m), (230.0, Spot::Below));
+        assert_eq!(with_sign(0.0, Sign::Beside, &m), (0.0, Spot::Below));
+        for room in 0..400 {
+            let (card, spot) = with_sign(room as f32, Sign::Beside, &m);
+            if spot == Spot::Beside { assert!(card + crate::disc::WIDE <= room as f32 && layout(card, 500.0, m.buttons, m.arrange).text >= MIN_TEXT, "{room}"); }
+        }
     }
 
     #[test]

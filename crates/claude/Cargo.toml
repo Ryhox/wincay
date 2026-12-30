@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+journal.workspace = true
 serde = { version = "1", features = ["derive"] }
 # Keeps the order, because we also change a file that belongs to the user.
 serde_json = { version = "1", features = ["preserve_order"] }

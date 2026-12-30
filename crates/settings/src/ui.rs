@@ -1,4 +1,5 @@
 //! Building blocks: shapes, text and icons that sit exactly on the pixels of the monitor.
+use journal::Result;
 use crate::theme::Theme;
 use kit::draw::Painter;
 use kit::look::{Face, Font};

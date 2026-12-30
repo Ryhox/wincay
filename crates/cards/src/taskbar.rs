@@ -1,6 +1,6 @@
 //! Finds Windows' taskbars and tells us when something about them changes.
 //! We only look; nothing of Explorer is changed.
-use kit::place::Bar;
+use kit::slot::{Bar, Pieces};
 use kit::screens::{self, Monitor};
 use kit::settings::Id;
 use std::cell::{Cell, RefCell};
@@ -23,7 +23,7 @@ pub struct Taskbar {
 }
 
 pub fn all() -> Vec<Taskbar> {
-    let mut list = vec![];
+    let mut list: Vec<Taskbar> = vec![];
     let monitors = screens::all();
     for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
         let mut after = None;
@@ -32,25 +32,41 @@ pub fn all() -> Vec<Taskbar> {
             list.extend(read(h, &monitors));
         }
     }
+    // Only the main taskbar has a window for what is beside the clock. On the others it is never wider.
+    if let Some(tray) = list.iter().find_map(|t| Some((t.bar.right - t.bar.pieces.tray?) as f32 / t.bar.scale)) {
+        for b in list.iter_mut().map(|t| &mut t.bar) { b.pieces.tray.get_or_insert(b.right - (tray * b.scale).ceil() as i32); }
+    }
     list
 }
 
+fn rect(h: HWND) -> Option<RECT> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r).ok().filter(|_| r.right > r.left).map(|_| r) }
+}
+
+fn child(of: HWND, class: PCWSTR) -> Option<HWND> { unsafe { FindWindowExW(Some(of), None, class, None).ok() } }
+
+/// Windows from older Windows versions that Explorer still keeps in the right place, although nobody sees them.
+fn start(bar: HWND) -> Option<HWND> { child(bar, w!("Start")) }
+fn list(bar: HWND) -> Option<HWND> { child(bar, w!("ReBarWindow32")).and_then(|r| child(r, w!("MSTaskSwWClass"))).or_else(|| child(bar, w!("WorkerW"))) }
+fn tray(bar: HWND) -> Option<HWND> { child(bar, w!("TrayNotifyWnd")) }
+
+/// Begins where the first program begins, but is only about half as wide as all of them.
+pub fn programs(bar: HWND) -> Option<RECT> { rect(list(bar)?) }
+
 fn read(hwnd: HWND, monitors: &[Monitor]) -> Option<Taskbar> {
     unsafe {
-        let mut r = RECT::default();
-        GetWindowRect(hwnd, &mut r).ok()?;
-        // A hidden window from older Windows versions still follows the real Start button to within a pixel.
-        // Asking for its position is instant; asking Explorer through UI Automation can hang (MF-074).
-        let start = FindWindowExW(Some(hwnd), None, w!("Start"), None).ok().and_then(|s| {
-            let mut r = RECT::default();
-            GetWindowRect(s, &mut r).ok().filter(|_| r.right > r.left).map(|_| r.left)
-        });
+        let r = rect(hwnd)?;
+        // Asking these for their position is instant; asking Explorer through UI Automation can hang (MF-074).
+        let start = start(hwnd).and_then(rect).map(|r| r.left);
+        // Never too small, and at most one icon too large.
+        let pieces = Pieces { before: None, icons: programs(hwnd).map(|r| r.left + 2 * (r.right - r.left)), tray: tray(hwnd).and_then(rect).map(|r| r.left) };
         let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() { return None }
         let monitor = monitors.iter().find(|o| o.rect == m.rcMonitor)?.id;
         Some(Taskbar {
             hwnd,
-            bar: Bar { left: r.left, top: r.top, right: r.right, bottom: r.bottom, start, scale: GetDpiForWindow(hwnd) as f32 / 96.0 },
+            bar: Bar { left: r.left, top: r.top, right: r.right, bottom: r.bottom, start, pieces, scale: GetDpiForWindow(hwnd) as f32 / 96.0 },
             monitor,
             covered: covered(hwnd, &m.rcMonitor),
         })
@@ -110,7 +126,7 @@ impl Watch {
         for b in bars {
             windows.push(b.hwnd);
             unsafe {
-                if let Ok(s) = FindWindowExW(Some(b.hwnd), None, w!("Start"), None) { windows.push(s); }
+                windows.extend([start(b.hwnd), list(b.hwnd), tray(b.hwnd)].into_iter().flatten());
                 let mut pid = 0;
                 let id = (GetWindowThreadProcessId(b.hwnd, Some(&mut pid)), pid);
                 if !threads.contains(&id) { threads.push(id); }

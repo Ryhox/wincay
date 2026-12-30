@@ -1,5 +1,6 @@
 //! The line between the hook program and the cards: a named pipe, one message per call. A request stays on the
 //! line until it is answered. If Claude Code gives up on it, the hook program ends and we notice at once.
+use journal::Noted;
 use crate::report::{Event, Report};
 use crate::sessions::Sessions;
 use crate::usage;
@@ -129,7 +130,7 @@ impl Asker {
             let known = me.sessions.lock().unwrap().pids().find_map(program).filter(|p| p.file_stem().is_some_and(|n| n.eq_ignore_ascii_case("claude")));
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
             // The numbers belong to the plan, not to a project. In the temporary folder no project is read by accident.
-            if let Some(u) = usage::ask(known, &std::env::temp_dir(), now) { me.sessions.lock().unwrap().usage = u; }
+            if let Some(u) = usage::ask(known, &std::env::temp_dir(), now) { me.sessions.lock().unwrap().usage.renew(u); } else { journal::problem!("Claude Code did not say how much of the plan is used. It is not installed or not signed in, or there is no internet"); }
             me.busy.store(false, Relaxed);
             (me.changed)();
         });
@@ -153,7 +154,7 @@ impl Desk {
         let changed: Changed = Arc::new(changed);
         let asker = Asker { sessions: sessions.clone(), changed: changed.clone(), last: Arc::default(), busy: Arc::default() };
         let mut w = Worker { name: HSTRING::from(name), sessions: sessions.clone(), orders: orders.clone(), wake: wake.clone(), changed, asker: asker.clone(), calls: vec![], watched: vec![], free: Call::listen(&HSTRING::from(name), true)? };
-        let thread = std::thread::Builder::new().name("claude".into()).stack_size(256 * 1024).spawn(move || { let _ = w.run(); }).map_err(|_| Error::from(E_OUTOFMEMORY))?;
+        let thread = std::thread::Builder::new().name("claude".into()).stack_size(256 * 1024).spawn(move || { w.run().noted("The line to Claude Code broke, so the Claude card hears nothing any more"); }).map_err(|_| Error::from(E_OUTOFMEMORY))?;
         Ok(Self { asker, sessions, orders, wake, thread: Some(thread) })
     }
 

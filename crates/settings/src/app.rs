@@ -1,29 +1,36 @@
 //! The window's content: puts the layers together, and turns mouse and keys into changes that show at once,
 //! here and on the real taskbar.
+use journal::{Noted, Result};
 use crate::access::News;
-use crate::edit::Edit;
 use crate::faces::{Field, Flat, Marker, OneOf, THUMB};
 use crate::model::{History, Model};
-use crate::picture::{self, FIRST_TIMER, Picture, Play, TALL, Wallpaper};
-use crate::rows::{self, Edge, Found, PAGES};
+use crate::picture::{self, FIRST_TIMER, Picture, Play, TALL, Wallpaper, colours, moves};
+use crate::release::{self, Release};
+use crate::rows::{self, Edge, Found, Here, PAGES};
 use crate::sheet::{self, Pen, Sheet, arrive};
 use crate::spot::*;
 use crate::theme::Theme;
 use crate::ui::*;
 use crate::welcome::{self, Step};
-use crate::autostart;
+use crate::{autostart, folder, log};
 use claude::connect::{self, Want};
+use kit::edit::{self, Edit};
+use kit::hotkey;
+use kit::look::grey;
 use kit::draw::Painter;
 use kit::media::{Cmd, Media};
-use kit::screens::{self, Monitor};
-use kit::settings::Settings;
+use kit::screens;
+use kit::settings::{Corners, Settings};
+use kit::shortcut::Shortcut;
 use kit::song::{Cover, Song, sample};
 use kit::spring::GLIDE;
 use kit::stack::{Act as Wish, Pointer, TIMERS, Which};
 use kit::store::{self, Store};
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, channel};
+use update::told::Told;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
 use windows::Win32::Foundation::*;
@@ -36,10 +43,14 @@ use windows::core::*;
 
 pub const M_SONG: u32 = WM_APP + 1;
 pub const M_WALLPAPER: u32 = WM_APP + 2;
+pub const M_FOLDER: u32 = WM_APP + 3;
+const M_RELEASE: u32 = WM_APP + 4;
 const T_SAVE: usize = 1;
 const T_LIVE: usize = 2;
 const T_PLAY: usize = 3;
 const T_NUDGE: usize = 4;
+/// The page has something new to say, but the user is typing.
+const T_RELEASE: usize = 5;
 
 /// Width of the list on the left.
 const NAV: f32 = 264.0;
@@ -61,8 +72,8 @@ impl Place {
         let (picture, top) = match page {
             // A little above the middle, where the eye expects it.
             Page::Welcome => { let y = ((ch - TALL - 32.0 - welcome::TALL) * 0.42).max(16.0); (Some(y), y + TALL + 32.0) }
-            Page::Music | Page::Claude => (Some(64.0), 64.0 + TALL + 20.0),
             Page::Overview | Page::General => (None, 64.0),
+            _ => (Some(64.0), 64.0 + TALL + 20.0),
         };
         Self { x: left + ((cw - left - w) / 2.0).max(16.0), w, picture, top }
     }
@@ -109,17 +120,25 @@ pub struct App {
     pub model: Model,
     history: History,
     open: Option<Open>,
+    /// The spot that waits for a keyboard shortcut.
+    catching: Option<usize>,
     query: String,
     found: Vec<(String, Found)>,
     /// Position in `found` that Enter takes.
     pick: Rc<Cell<usize>>,
-    monitors: Vec<Monitor>,
+    here: Here,
+    /// What the update program says.
+    release: Option<Receiver<Told>>,
     media: Option<Media>,
     wallpaper: Option<Receiver<Wallpaper>>,
+    /// The folder the user is just picking.
+    folder: Option<Receiver<PathBuf>>,
     /// None in the developer modes: nothing is saved, and the real cards are left alone.
     store: Option<Store>,
-    /// What the file and Windows' start-up list say, as far as we know. Only differences are written.
+    /// What the file and Windows say, as far as we know. Only differences are written.
     saved: Model,
+    /// How the settings were when the window opened, for the log.
+    opened: Settings,
     /// The real cards were just told; there may be something newer.
     told: bool,
     newer: bool,
@@ -135,15 +154,16 @@ impl App {
         let target = unsafe { ui.paint.c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)? };
         let root = ui.paint.c.CreateContainerVisual()?;
         target.SetRoot(&root)?;
+        if store.is_some() { autostart::renew(); }
         let model = Model { settings: store.as_ref().map_or_else(Settings::default, Store::load), autostart: autostart::on(), connected: store.is_some() && connect::is_on() };
         let page = page.unwrap_or(if model.settings.welcomed { Page::Overview } else { Page::Welcome });
         let place = Place::of(page, size);
         let layer = || ui.group((0.0, 0.0));
         let mut app = Self {
             hwnd, _target: target, root, nav: layer()?, head: layer()?, view: layer()?, thumb: None, picture: Picture::new(&ui, hwnd, &model, place.w)?, sheet: None,
-            page, place, size, scroll: 0.0, spots: vec![], hover: None, down: None, play: None, palette: None, step: Rc::default(), nudges: 0, pulling: false, before: None, focus: None, saved: model.clone(), model, history: History::default(),
-            open: None, query: String::new(), found: vec![], pick: Rc::default(), monitors: screens::all(),
-            media: store.is_some().then(|| Media::start(hwnd, M_SONG)), wallpaper: None, store, told: false, newer: false, round: 0, news: News::default(), ui,
+            page, place, size, scroll: 0.0, spots: vec![], hover: None, down: None, play: None, palette: None, step: Rc::default(), nudges: 0, pulling: false, before: None, focus: None, opened: model.settings.clone(), saved: model.clone(), model, history: History::default(),
+            open: None, catching: None, query: String::new(), found: vec![], pick: Rc::default(), here: Here { copied: false, monitors: screens::all(), release: Release::default() }, release: store.is_some().then(|| release::waiting(hwnd, M_RELEASE)),
+            media: store.is_some().then(|| { let m = Media::start(hwnd, M_SONG); m.send(Cmd::Icon(true)); m }), wallpaper: None, folder: None, store, told: false, newer: false, round: 0, news: News::default(), ui,
         };
         app.build()?;
         if page == Page::Welcome { app.picture.enter(&app.ui, welcome::CARD)?; }
@@ -185,6 +205,7 @@ impl App {
     pub fn go(&mut self, page: Page) -> Result<()> {
         if page == self.page { return self.scroll_to(0.0, true) }
         let (was, had) = (self.page, self.place.picture.is_some());
+        self.here.copied = false;
         self.page = page;
         self.scroll = 0.0;
         let place = Place::of(page, self.size);
@@ -198,13 +219,13 @@ impl App {
     /// Draws the page. The old one is gone at once; the new one fades in.
     fn turn(&mut self, soft: bool, had_picture: bool) -> Result<()> {
         self.close_field()?;
-        (self.hover, self.down, self.focus, self.play, self.palette) = (None, None, None, None, None);
+        (self.hover, self.down, self.focus, self.play, self.palette, self.catching) = (None, None, None, None, None, None);
         let open: Vec<bool> = self.sheet.as_ref().filter(|s| s.page == self.page).map_or_else(Vec::new, |s| s.folds.iter().map(|f| f.open).collect());
         // The old cards have to go first, because the new ones take over their timers.
         self.sheet = None;
         self.view.Children()?.RemoveAll()?;
         self.head.Children()?.RemoveAll()?;
-        let pen = || Pen::new(&self.ui, self.hwnd, &self.monitors, self.place.w);
+        let pen = || Pen::new(&self.ui, self.hwnd, &self.here, self.place.w);
         let mut head = pen()?;
         head.to = self.head.clone();
         if self.page != Page::Welcome {
@@ -212,14 +233,11 @@ impl App {
             add(&self.head, &[&self.ui.label(title, TITLE, self.ui.theme.text, 0.0, 34.0)?])?;
             head.spot(Spot::read(title, Role::Heading, Layer::Head, Rect::new(0.0, 16.0, 300.0, 36.0)));
         }
-        match self.page {
-            Page::Music | Page::Claude => {
-                let r = Rect::new(self.place.w - 40.0, 24.0, 40.0, 20.0);
-                if self.page == Page::Music { head.switch("Music card", r, |m| m.settings.music.on, |m, on| m.settings.music.on = on)?; } else { head.switch("Claude card", r, |m| m.settings.claude.on, Model::show_claude)?; }
-                let words = "On the taskbar";
-                add(&self.head, &[&self.ui.label(words, BODY, self.ui.theme.quiet, self.place.w - 52.0 - self.ui.wide(words, BODY)?, 34.0)?])?;
-            }
-            _ => {}
+        if self.page.is_card() {
+            let (_, (get, set)) = card(self.page);
+            head.switch(&format!("{} card", rows::title(self.page)), Rect::new(self.place.w - 40.0, 24.0, 40.0, 20.0), get, set)?;
+            let words = "On the taskbar";
+            add(&self.head, &[&self.ui.label(words, BODY, self.ui.theme.quiet, self.place.w - 52.0 - self.ui.wide(words, BODY)?, 34.0)?])?;
         }
         let mut sheet = match self.page {
             Page::Welcome => welcome::sheet(pen()?, &self.model, self.step.clone(), soft)?,
@@ -243,6 +261,7 @@ impl App {
             if let Some(s) = &self.sheet { arrive(&self.ui, &s.visual, 0)?; }
             arrive(&self.ui, &self.head, 0)?;
         }
+        if self.place.picture.is_none() { self.picture.rest()?; }
         self.ui.fade(&self.picture.visual, self.place.picture.is_some())?;
         self.show_all()
     }
@@ -308,11 +327,12 @@ impl App {
         let area = Rect::new(12.0, 56.0, 240.0, 480.0);
         let marker = Marker::new(ui, &self.nav, area, tall, 6.0, t.hover)?;
         let mut y = area.y;
-        let mut item = |glyph: &str, name: &str, below: &str, act: Go, on: Box<dyn Fn(&Model) -> State>| -> Result<()> {
-            let r = Rect::new(area.x, y, area.w, tall);
+        // `inside`: it belongs to the page above it.
+        let mut item = |glyph: &str, name: &str, below: &str, inside: bool, act: Go, on: Box<dyn Fn(&Model) -> State>| -> Result<()> {
+            let (r, x) = (Rect::new(area.x, y, area.w, tall), if inside { 28.0 } else { 0.0 });
             let face = OneOf::new(ui, &self.nav, r, 6.0, marker.clone(), area, spots.len())?;
-            add(&self.nav, &[&ui.text(glyph, ICON, t.text, Rect::new(r.x + 8.0, r.y, 32.0, r.h))?])?;
-            let text = Rect::new(r.x + 48.0, r.y + if searching { 8.0 } else { 10.0 }, r.w - 56.0, 20.0);
+            add(&self.nav, &[&ui.text(glyph, ICON, t.text, Rect::new(r.x + 8.0 + x, r.y, 32.0, r.h))?])?;
+            let text = Rect::new(r.x + 48.0 + x, r.y + if searching { 8.0 } else { 10.0 }, r.w - 56.0 - x, 20.0);
             add(&self.nav, &[&ui.text(name, BODY, t.text, text)?])?;
             if searching { add(&self.nav, &[&ui.text(below, SMALL, t.quiet, Rect { y: text.y + 20.0, h: 16.0, ..text })?])?; }
             spots.push(Spot::new(name, Role::Tab, Layer::Nav, 2, r, Act::Go(act), face).state(on));
@@ -322,13 +342,13 @@ impl App {
         if !searching {
             for page in PAGES {
                 let here = page == self.page;
-                item(glyph(page), rows::title(page), "", Go::To(page), Box::new(move |_| State::On(here)))?;
+                item(glyph(page), rows::title(page), "", page.is_card(), Go::To(page), Box::new(move |_| State::On(here)))?;
             }
         } else {
             for (i, (name, f)) in self.found.iter().enumerate() {
                 let pick = self.pick.clone();
                 let go = f.row.map_or(Go::To(f.page), |r| Go::Row(f.page, r));
-                item(glyph(f.page), name, if f.row.is_some() { rows::title(f.page) } else { "Page" }, go, Box::new(move |_| State::On(pick.get() == i)))?;
+                item(glyph(f.page), name, if f.row.is_some() { rows::title(f.page) } else { "Page" }, false, go, Box::new(move |_| State::On(pick.get() == i)))?;
             }
             if self.found.is_empty() {
                 add(&self.nav, &[&ui.text("Nothing found. Try another word for it.", SMALL, t.quiet, Rect::new(24.0, area.y + 4.0, 216.0, 40.0))?])?;
@@ -358,7 +378,7 @@ impl App {
         self.show_spots()?;
         let song = self.song();
         // The small cards show the current cover, but a short title that never moves.
-        let still = Song { cover: if song.cover == Cover::Waiting { sample().cover } else { song.cover.clone() }, ..sample() };
+        let still = Song { cover: if song.cover == Cover::Waiting { sample().cover } else { song.cover.clone() }, icon: song.icon.clone(), ..sample() };
         if self.place.picture.is_some() { self.picture.show(&self.ui, &self.model, song, self.page, self.play.as_ref())?; }
         for card in self.sheet.iter_mut().flat_map(|s| &mut s.cards) { card.show(&self.ui, &self.model, &still)?; }
         Ok(())
@@ -394,16 +414,16 @@ impl App {
     /// At most once per 16 ms, because every message makes the cards draw something.
     fn tell(&mut self) {
         (self.told, self.newer) = (true, false);
-        store::show_live(self.hwnd, &self.model.settings);
+        if let Some(s) = &self.store { s.show_live(self.hwnd, &self.model.settings); }
         self.timer(T_LIVE, 16);
     }
 
     fn save(&mut self) {
         let Some(store) = &self.store else { return };
         if self.model == self.saved { return }
-        let kept = self.model.settings == self.saved.settings || store.save(&self.model.settings).is_ok();
-        let listed = self.model.autostart == self.saved.autostart || beside("wincay.exe").is_some_and(|cards| autostart::set(self.model.autostart, &cards).is_ok());
-        let linked = link(&self.model) == link(&self.saved) || beside("claude-hook.exe").is_some_and(|hook| connect::set(link(&self.model), &hook, &store.file("claude-settings-backup.json")).is_ok());
+        let kept = self.model.settings == self.saved.settings || store.save(&self.model.settings).noted("The settings could not be saved").is_some();
+        let listed = self.model.autostart == self.saved.autostart || beside("wincay.exe").is_some_and(|cards| autostart::set(self.model.autostart, &cards).noted("Starting with Windows could not be changed").is_some());
+        let linked = link(&self.model) == link(&self.saved) || beside("claude-hook.exe").is_some_and(|hook| connect::set(link(&self.model), &hook, &store.file("claude-settings-backup.json")).noted("The connection with Claude Code could not be changed").is_some());
         // Tried again with the next change and when the window closes.
         if kept && listed && linked { self.saved = self.model.clone(); }
         let title = if kept && listed && linked { w!("Wincay") } else { w!("Wincay (could not be saved)") };
@@ -413,8 +433,8 @@ impl App {
 
     /// The cards are a program of their own. Starts it if a card is wanted and it is not running.
     fn start_cards(&self) {
-        if self.store.is_none() || !self.model.settings.welcomed || !(self.model.settings.music.on || self.model.settings.claude.on) || unsafe { FindWindowW(store::CARDS, None).is_ok() } { return }
-        if let Some(cards) = beside("wincay.exe") { std::thread::spawn(move || { let _ = std::process::Command::new(cards).spawn(); }); }
+        if self.store.is_none() || !self.model.settings.welcomed || !self.model.settings.any_card() || unsafe { FindWindowW(store::CARDS, None).is_ok() } { return }
+        if let Some(cards) = beside("wincay.exe") { std::thread::spawn(move || { std::process::Command::new(cards).spawn().noted("The cards could not be started"); }); }
     }
 
     fn timer(&self, id: usize, ms: u32) { unsafe { SetTimer(Some(self.hwnd), id, ms, None); } }
@@ -428,6 +448,7 @@ impl App {
             Act::Go(go) => { let go = *go; self.follow(go) }
             Act::Search => self.open_field(Typing::Search),
             Act::Type(_) => self.open_field(Typing::Spot(i)),
+            Act::Keys(_) => self.catch(Some(i), "Press the new keys"),
             Act::Slide(..) | Act::Nothing => Ok(()),
         }
     }
@@ -453,8 +474,14 @@ impl App {
             // The switch of the card stays as it is, because it is not a matter of taste.
             Go::ResetPage => {
                 let (s, d) = (&mut self.model.settings, Settings::default());
-                s.form = d.form;
-                match page_of(self.page) { Which::Music => s.music = kit::settings::Music { on: s.music.on, ..d.music }, Which::Claude => s.claude = kit::settings::Claude { on: s.claude.on, ..d.claude } }
+                if self.page == Page::Cards { s.form = d.form; s.set_corners(Corners::Soft); return self.changed(before) }
+                match card(self.page).0 {
+                    Which::Music => s.music = kit::settings::Music { on: s.music.on, ..d.music },
+                    Which::Claude => s.claude = kit::settings::Claude { on: s.claude.on, ..d.claude },
+                    Which::Timer => s.timer = kit::settings::Timer { on: s.timer.on, ..d.timer },
+                    Which::Downloads => s.downloads = kit::settings::Downloads { on: s.downloads.on, ..d.downloads },
+                    Which::Phone => s.phone = kit::settings::Phone { on: s.phone.on, ..d.phone },
+                }
                 self.changed(before)
             }
             Go::ResetAll => { self.model.settings = Settings { welcomed: true, ..Default::default() }; self.model.connected = false; self.changed(before) }
@@ -472,7 +499,33 @@ impl App {
             }
             Go::Licence => { open_file("LICENSE.txt"); Ok(()) }
             Go::Credits => { open_file("CREDITS.txt"); Ok(()) }
+            Go::ShowLog => { if let Some(file) = log::write(&self.model.settings) { open(&HSTRING::from(file.as_path())); } Ok(()) }
+            Go::CopyLog => { self.here.copied = log::copy(self.hwnd, &self.model.settings); self.renew_page() }
+            Go::Search | Go::Update if self.here.release.is_busy() => Ok(()),
+            Go::Search => { self.release = Some(release::search(self.hwnd, M_RELEASE)); self.set_release(Release::Searching) }
+            Go::Update => { self.save(); self.release = Some(release::swap(self.hwnd, M_RELEASE)); self.set_release(Release::Swapping) }
+            Go::Get => { open(&format!("{}/latest", update::RELEASES).into()); Ok(()) }
+            Go::Folder => { self.folder = Some(folder::pick(self.hwnd, M_FOLDER, if self.page == Page::Phone { "Folder for files from phones" } else { "Folder for downloads" })); Ok(()) }
+            // Nobody can connect a phone while the card is off.
+            Go::Code => { self.model.settings.phone.on = true; self.changed(before)?; if let Some(s) = &self.store { s.ask(store::CODE); } Ok(()) }
+            Go::Forget => { if let Some(s) = &self.store { s.ask(store::FORGET); } Ok(()) }
+            Go::Install => { open(h!("https://code.claude.com/docs/en/setup")); Ok(()) }
         }
+    }
+
+    /// Says on the page what is known about new versions.
+    pub fn set_release(&mut self, new: Release) -> Result<()> {
+        let old = std::mem::replace(&mut self.here.release, new);
+        if self.page != Page::General || (old.says(), old.newer()) == (new.says(), new.newer()) { return Ok(()) }
+        self.renew_page()
+    }
+
+    /// Draws the page anew where it is, without taking the keyboard away from anybody.
+    fn renew_page(&mut self) -> Result<()> {
+        if self.open.is_some() { self.timer(T_RELEASE, 300); return Ok(()) }
+        let focus = self.focused().and_then(|i| self.spots.get(i)).map(|s| s.name.clone());
+        self.turn(false, false)?;
+        match focus.and_then(|name| self.spots.iter().position(|s| s.name == name)) { Some(i) => self.set_focus(Some(i)), None => Ok(()) }
     }
 
     fn open_palette(&mut self, number: usize) -> Result<()> {
@@ -481,8 +534,8 @@ impl App {
         let Some((sheet, &(edge, row, dot))) = self.sheet.as_ref().and_then(|s| Some((s, s.edges.get(number)?))) else { return Ok(()) };
         let dot = dot.moved(0.0, -sheet.shift(sheet.rows[row].after));
         if open == Some(number) { return Ok(()) }
-        let pen = Pen::new(&self.ui, self.hwnd, &self.monitors, self.place.w)?;
-        let (visual, spots, rect) = pen.palette("Colour of the edge", edge.colors, dot.x + dot.w + 8.0, dot.y + dot.h + 6.0)?;
+        let pen = Pen::new(&self.ui, self.hwnd, &self.here, self.place.w)?;
+        let (visual, spots, rect) = pen.palette("Colour of the sign", edge.colors, dot.x + dot.w + 8.0, dot.y + dot.h + 6.0)?;
         add(&sheet.visual, &[&visual])?;
         arrive(&self.ui, &visual, 0)?;
         let first = self.spots.len();
@@ -506,7 +559,7 @@ impl App {
         (self.round, self.news.rebuilt) = (self.round + 1, true);
         if let Ok(on) = p.visual.Parent() { on.Children()?.Remove(&p.visual)?; }
         // A colour that was only tried does not stay in the preview.
-        if let Some(play) = &mut self.play { play.edge = self.model.settings.claude.edge; self.show_all()?; }
+        if let Some(play) = &mut self.play { (play.with.claude.edge, play.with.downloads.color) = colours(&self.model.settings); self.show_all()?; }
         Ok(())
     }
 
@@ -555,7 +608,9 @@ impl App {
         add(&around, &[&self.ui.plate(Rect::new(r.x + 2.0, r.y + r.h - 2.0, r.w - 4.0, 2.0), 1.0, self.ui.theme.accent)?.visual])?;
         add(&self.layer(layer), &[&around])?;
         let text = match (what, (s.get)(&self.model)) { (Typing::Search, _) => self.query.clone(), (_, State::Text(t)) => t, _ => String::new() };
-        let edit = Edit::open(&self.ui, self.hwnd, self.on_window(i), &text, &name)?;
+        let (at, theme) = (self.on_window(i), &self.ui.theme);
+        let edit = Edit::open(self.hwnd, (at.x, at.y, at.w, at.h), self.ui.scale, (if theme.light { grey(255, 0x1A) } else { grey(255, 255) }, theme.input), &text, &name)?;
+        edit.show();
         self.open = Some(Open { edit, what, around });
         Ok(())
     }
@@ -582,8 +637,54 @@ impl App {
     /// Writes a text into a field, if it makes sense there.
     pub fn put(&mut self, i: usize, text: &str) -> Result<()> {
         let before = self.model.clone();
-        if let Some(Spot { act: Act::Type(f), .. }) = self.spots.get(i) && f(&mut self.model, text) { self.changed(before)?; }
-        Ok(())
+        match self.spots.get(i).map(|s| &s.act) {
+            Some(Act::Type(f)) if f(&mut self.model, text) => self.changed(before),
+            Some(Act::Keys(_)) => match Shortcut::try_from(text.to_string()) { Ok(s) => self.take_keys(i, s), Err(_) => Ok(()) },
+            _ => Ok(()),
+        }
+    }
+
+    // ---- A keyboard shortcut ----
+
+    /// The spot waits for keys and says something in place of its value. None: it no longer waits.
+    fn catch(&mut self, i: Option<usize>, says: &'static str) -> Result<()> {
+        if let Some(s) = self.catching.take().and_then(|i| self.spots.get_mut(i)) { s.says = None; }
+        if let Some(i) = i {
+            if self.focused() != Some(i) { self.set_focus(Some(i))?; }
+            (self.catching, self.spots[i].says) = (Some(i), Some(says));
+        }
+        self.show_spots()
+    }
+
+    /// Every key goes here while a spot waits for a shortcut.
+    fn caught(&mut self, i: usize, key: VIRTUAL_KEY) -> Result<()> {
+        let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) < 0 };
+        let (ctrl, alt, shift, win) = (held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT), held(VK_LWIN) || held(VK_RWIN));
+        match key {
+            VK_CONTROL | VK_MENU | VK_SHIFT | VK_LWIN | VK_RWIN => Ok(()),
+            VK_ESCAPE => self.catch(None, ""),
+            VK_TAB => { self.catch(None, "")?; self.step_group(!shift) }
+            VK_BACK | VK_DELETE if !(ctrl || alt || shift || win) => {
+                let before = self.model.clone();
+                if let Act::Keys(f) = &self.spots[i].act { f(&mut self.model, None); }
+                self.catch(None, "")?;
+                self.changed(before)
+            }
+            _ => match Shortcut::new(ctrl, alt, shift, win, key.0) {
+                Some(s) => self.take_keys(i, s),
+                None => self.catch(Some(i), "Hold two keys, like Ctrl+Alt"),
+            },
+        }
+    }
+
+    fn take_keys(&mut self, i: usize, s: Shortcut) -> Result<()> {
+        // The cards already have the shortcut that is set, so it only looks as if it were taken.
+        let same = (self.spots[i].get)(&self.model) == State::Text(s.into());
+        if !same && let Some(why) = hotkey::problem(self.hwnd, s) { return self.catch(Some(i), why) }
+        let before = self.model.clone();
+        if let Act::Keys(f) = &self.spots[i].act { f(&mut self.model, Some(s)); }
+        self.catch(None, "")?;
+        self.changed(before)
     }
 
     /// Sets a slider, from 0 to 1.
@@ -597,7 +698,7 @@ impl App {
         let Some(o) = &self.open else { return Ok(()) };
         if o.what != Typing::Search { return Ok(()) }
         self.query = o.edit.text();
-        self.found = rows::find(&self.query, &self.monitors);
+        self.found = rows::find(&self.query, &self.here);
         self.pick.set(0);
         // The field stays open while the list below it changes.
         let around = o.around.clone();
@@ -711,6 +812,7 @@ impl App {
         match wish {
             Some(Wish::Music(c)) => { self.media(Some(c)); Ok(()) }
             Some(Wish::Chosen(card)) => { self.step.set(Step::to(card)); self.show_spots() }
+            Some(Wish::Timer(c)) => self.picture.count(c),
             _ => Ok(()),
         }
     }
@@ -727,17 +829,18 @@ impl App {
         let option = on.map(|i| &self.spots[i]).filter(|s| s.role == Role::Choice);
         if let Some(Act::Set(f)) = option.map(|s| &s.act) { f(&mut m); }
         if let Some(p) = palette { (p.edge.seen)(&mut m); }
-        let (when, edge, rests) = (m.settings.claude.when, m.settings.claude.edge, option.is_none() && palette.is_none());
+        let (with, rests) = (m.settings, option.is_none() && palette.is_none());
         match (&mut self.play, s.states[i]) {
             (None, None) => return Ok(()),
-            (Some(p), Some(state)) if p.state == state && (rests || (p.when, p.edge) == (when, edge)) => return Ok(()),
+            (Some(p), Some(state)) if p.state == state && (rests || (moves(&p.with), colours(&p.with)) == (moves(&with), colours(&with))) => return Ok(()),
             // Only another colour, so there is no need to play everything again.
-            (Some(p), Some(state)) if p.state == state && p.when == when => { p.edge = edge; return self.show_all() }
-            (_, state) => self.play = state.map(|state| Play { state, when, edge, begun: false }),
+            (Some(p), Some(state)) if p.state == state && moves(&p.with) == moves(&with) => { p.with = with; return self.show_all() }
+            (_, state) => self.play = state.map(|state| Play { state, with, begun: false }),
         }
         if self.play.is_some() {
             // First the music card alone, long enough to see it.
             self.timer(T_PLAY, if self.picture.stack.front() == Which::Music { 500 } else { 850 });
+            self.picture.stack.forget();
             self.picture.stack.choose(Which::Music)?;
         }
         self.show_all()
@@ -759,6 +862,7 @@ impl App {
                 if self.palette.as_ref().is_some_and(|p| !p.rect.has(on.0, on.1)) && !dot { self.close_palette()?; }
                 self.down = self.hover;
                 if self.open.is_some() { self.finish_field()?; }
+                if self.catching.is_some() { self.catch(None, "")?; }
                 self.set_focus(None)?;
                 unsafe { SetCapture(self.hwnd); }
                 if let Some(i) = self.down && matches!(self.spots[i].act, Act::Slide(..)) {
@@ -878,8 +982,17 @@ impl App {
         match m {
             M_SONG => self.show_all(),
             M_WALLPAPER => { if let Some(p) = self.wallpaper.as_ref().and_then(|r| r.try_recv().ok()) { self.picture.set_wallpaper(&self.ui, &p)?; } Ok(()) }
-            crate::edit::M_KEY if self.is_field(l) => self.field_key(VIRTUAL_KEY(w.0 as u16)),
-            crate::edit::M_LEFT if self.is_field(l) => self.finish_field(),
+            M_RELEASE => match self.release.as_ref().and_then(|r| r.try_iter().last()) { Some(t) => self.set_release(Release::Told(t)), None => Ok(()) },
+            M_FOLDER => {
+                let Some(f) = self.folder.take().and_then(|r| r.try_recv().ok()) else { return Ok(()) };
+                let before = self.model.clone();
+                // The dialog blocks our window, so the page is still the same.
+                let s = &mut self.model.settings;
+                *(if self.page == Page::Phone { &mut s.phone.folder } else { &mut s.downloads.folder }) = Some(f);
+                self.changed(before)
+            }
+            edit::M_KEY if self.is_field(l) => self.field_key(VIRTUAL_KEY(w.0 as u16)),
+            edit::M_LEFT if self.is_field(l) => self.finish_field(),
             WM_COMMAND if (w.0 >> 16) as u32 == EN_CHANGE && self.is_field(l) => self.typed(),
             WM_MOUSEMOVE => { let (x, y) = at(l); self.mouse(Pointer::Move(x, y)) }
             WM_LBUTTONDOWN => { let (x, y) = at(l); self.mouse(Pointer::Down(x, y)) }
@@ -892,12 +1005,14 @@ impl App {
                 let mut p = POINT { x: (l.0 & 0xffff) as i16 as i32, y: (l.0 >> 16 & 0xffff) as i16 as i32 };
                 unsafe { let _ = ScreenToClient(self.hwnd, &mut p); }
                 let (x, y) = self.dip(p);
-                if matches!(self.page, Page::Welcome | Page::Claude) && self.picture.on_card(x, y).2 { let wish = self.picture.stack.wheel(steps)?; return self.did(wish) }
+                if matches!(self.page, Page::Welcome | Page::Cards | Page::Claude | Page::Timer | Page::Downloads | Page::Phone) && self.picture.on_card(x, y).2 { let wish = self.picture.stack.wheel(steps)?; return self.did(wish) }
                 self.scroll_to(self.scroll - steps * 96.0, true)
             }
+            WM_KEYDOWN | WM_SYSKEYDOWN if let Some(i) = self.catching => self.caught(i, VIRTUAL_KEY(w.0 as u16)),
             WM_KEYDOWN => self.key(VIRTUAL_KEY(w.0 as u16)),
+            WM_KILLFOCUS if self.catching.is_some() => self.catch(None, ""),
             WM_TIMER => self.tick(w.0),
-            WM_DISPLAYCHANGE => { self.monitors = screens::all(); self.build() }
+            WM_DISPLAYCHANGE => { self.here.monitors = screens::all(); self.build() }
             WM_SETTINGCHANGE => {
                 self.ui.paint.motion.read();
                 let theme = Theme::read();
@@ -935,6 +1050,7 @@ impl App {
             T_SAVE => self.save(),
             T_LIVE if self.newer => self.tell(),
             T_LIVE => self.told = false,
+            T_RELEASE if self.page == Page::General => self.renew_page()?,
             T_PLAY => if let Some(p) = &mut self.play { p.begun = true; self.show_all()?; },
             // Twice is enough. Whoever does not touch the card then wants to read first.
             T_NUDGE if self.page == Page::Welcome && self.step.get() == Step::Fresh && self.nudges < 2 => { self.nudges += 1; self.picture.stack.nudge()?; self.timer(T_NUDGE, 6000); }
@@ -954,40 +1070,46 @@ impl App {
     }
 }
 
-impl Drop for App { fn drop(&mut self) { self.save(); } }
+impl Drop for App { fn drop(&mut self) { self.save(); if self.store.is_some() { log::closed(&self.opened, &self.model.settings); } } }
 
-fn glyph(p: Page) -> &'static str { match p { Page::Music => "\u{EC4F}", Page::Claude => "\u{E99A}", Page::General => "\u{E713}", _ => "\u{E80F}" } }
+fn glyph(p: Page) -> &'static str { match p { Page::Cards => "\u{E81E}", Page::Music => "\u{EC4F}", Page::Claude => "\u{E99A}", Page::Timer => "\u{E916}", Page::Downloads => "\u{E896}", Page::Phone => kit::courier::PHONE, Page::General => "\u{E713}", _ => "\u{E80F}" } }
 
-/// The card a page is about.
-fn page_of(p: Page) -> Which { if p == Page::Claude { Which::Claude } else { Which::Music } }
+type Switch = (fn(&Model) -> bool, fn(&mut Model, bool));
+
+/// The card a page is about, and its switch.
+fn card(p: Page) -> (Which, Switch) {
+    match p {
+        Page::Claude => (Which::Claude, (|m| m.settings.claude.on, Model::show_claude)),
+        Page::Timer => (Which::Timer, (|m| m.settings.timer.on, |m, on| m.settings.timer.on = on)),
+        Page::Downloads => (Which::Downloads, (|m| m.settings.downloads.on, |m, on| m.settings.downloads.on = on)),
+        Page::Phone => (Which::Phone, (|m| m.settings.phone.on, |m, on| m.settings.phone.on = on)),
+        _ => (Which::Music, (|m| m.settings.music.on, |m, on| m.settings.music.on = on)),
+    }
+}
 
 /// What Claude Code should tell us.
 fn link(m: &Model) -> Option<Want> { m.connected.then_some(if m.settings.claude.live { Want::Live } else { Want::States }) }
 
 fn beside(name: &str) -> Option<std::path::PathBuf> { std::env::current_exe().ok().map(|p| p.with_file_name(name)).filter(|p| p.exists()) }
 
-fn open_file(name: &str) {
-    let Some(p) = beside(name) else { return };
-    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_path()), None, None, SW_SHOWNORMAL); }
-}
+fn open_file(name: &str) { if let Some(p) = beside(name) { open(&HSTRING::from(p.as_path())); } }
+
+/// In the program Windows uses for it.
+fn open(what: &HSTRING) { unsafe { ShellExecuteW(None, w!("open"), what, None, None, SW_SHOWNORMAL); } }
 
 /// All features at a glance: how they look right now, a switch for each, and one click to its page.
 fn overview(mut pen: Pen, m: &Model) -> Result<Sheet> {
     let ui = pen.ui;
-    pen.heading("Taskbar cards", "Several cards share one place. Pull them up or down, or turn the mouse wheel")?;
-    type Feature = (Page, &'static str, fn(&Model) -> bool, fn(&mut Model, bool));
-    let all: [Feature; 2] = [
-        (Page::Music, "The song that is playing", |m| m.settings.music.on, |m, on| m.settings.music.on = on),
-        (Page::Claude, "What Claude Code does, and your plan usage", |m| m.settings.claude.on, Model::show_claude),
-    ];
-    for (page, about, get, set) in all {
+    pen.heading("Taskbar cards", "Switch on what you want to see. They share one place: pull them up or down, or turn the mouse wheel")?;
+    for (page, about) in [(Page::Music, "The song that is playing"), (Page::Claude, "What Claude Code does, and your plan usage"), (Page::Timer, "A countdown or a stopwatch"), (Page::Downloads, "What is downloading, how fast, and what is finished"), (Page::Phone, "Files to your phone and back")] {
+        let (which, (get, set)) = card(page);
         let r = Rect::new(0.0, pen.y, pen.w, 88.0);
         add(&pen.to, &[&ui.plate(r, 8.0, ui.theme.group)?.visual])?;
         let face = Flat::new(ui, &pen.to, r, 8.0)?;
         let g = pen.next_group();
         pen.spot(Spot::new(format!("{}: {about}. Opens its settings", rows::title(page)), Role::Button, Layer::Sheet, g, r, Act::Go(Go::To(page)), face));
         let tile = Rect::new(16.0, r.y + 16.0, 232.0, 56.0);
-        pen.small(tile, page_of(page), m, Settings::clone)?;
+        pen.small(tile, (which, false), m, Settings::clone)?;
         let text = Rect::new(tile.x + tile.w + 20.0, r.y + 24.0, r.w - tile.w - 36.0 - 72.0, 20.0);
         add(&pen.to, &[&ui.text(rows::title(page), STRONG, ui.theme.text, text)?])?;
         add(&pen.to, &[&ui.text(about, SMALL, ui.theme.quiet, Rect { y: text.y + 20.0, h: 32.0, ..text })?])?;

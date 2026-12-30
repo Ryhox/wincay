@@ -1,9 +1,11 @@
 //! Buttons on a card: icons or words in one row, with a plate under the mouse and a small press. Buttons that
 //! have to be held fill up while they are held.
+use journal::Result;
 use crate::draw::Painter;
 use crate::look::{Font, Look, grey};
 use crate::shell::{bend, rounded, v2, v3};
 use crate::spring::*;
+use std::borrow::Cow;
 use std::rc::Rc;
 use windows::Foundation::TimeSpan;
 use windows::UI::Color;
@@ -19,8 +21,9 @@ pub enum Dress {
     Strong,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Key { pub ink: &'static str, pub font: Font, pub w: f32, pub dress: Dress, pub on: bool }
+/// `ink`: a word or an icon.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Key { pub ink: Cow<'static, str>, pub font: Font, pub w: f32, pub dress: Dress, pub on: bool }
 
 /// Where the plates are in the card, and from which height on a click counts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +51,8 @@ impl Keys {
         Ok(Self { paint, visual, slots: vec![], rack: Rack { top: 0.0, high: 0.0, from: 0.0, gap: 0.0 }, x: 0.0, shown: false, hot: None, down: None })
     }
 
+    pub fn shown(&self) -> bool { self.shown }
+
     /// Width of the whole row.
     pub fn row(&self) -> f32 { self.slots.last().map_or(0.0, |s| s.x + s.key.w) }
 
@@ -60,13 +65,13 @@ impl Keys {
             self.visual.Children()?.RemoveAll()?;
             self.slots.clear();
             let mut x = 0.0;
-            for k in keys { self.slots.push(self.slot(*k, x, look)?); x += k.w + rack.gap; }
+            for k in keys { self.slots.push(self.slot(k.clone(), x, look)?); x += k.w + rack.gap; }
         }
         for (s, k) in self.slots.iter_mut().zip(keys) {
             if same && !all && s.key == *k { continue }
-            s.key = *k;
+            s.key = k.clone();
             let ink = if k.dress == Dress::Strong { look.under_ink() } else { look.text };
-            s.ink.SetBrush(&self.paint.word(k.ink, k.font, ink, (k.w, rack.high), scale)?)?;
+            s.ink.SetBrush(&self.paint.word(&k.ink, k.font, ink, (k.w, rack.high), scale)?)?;
             s.ink.SetOpacity(if k.on { 1.0 } else { 0.35 })?;
             for (v, c) in [(&s.base, base(k.dress, look)), (&s.plate, look.hover), (&s.filling, Color { A: 90, ..ink })] { v.SetBrush(&self.paint.c.CreateColorBrushWithColor(c)?)?; }
             bend(&self.paint.motion, &s.shape, radius(look, rack.high))?;
@@ -100,6 +105,9 @@ impl Keys {
         if std::mem::replace(&mut self.shown, on) == on { return Ok(()) }
         self.paint.motion.go(&self.visual, h!("Opacity"), on as u8 as f32, FX, if how == Go::Jump { how } else { Go::Glide(0.0) })
     }
+
+    /// Whether a place is between the upper and the lower edge of the plates.
+    pub fn level(&self, y: f32) -> bool { (self.rack.top..self.rack.top + self.rack.high).contains(&y) }
 
     /// Dims the row while it does not react.
     pub fn dim(&self, on: bool) -> Result<()> { if self.shown { self.paint.motion.spring(&self.visual, h!("Opacity"), if on { 0.4 } else { 1.0 }, FX) } else { Ok(()) } }
@@ -137,7 +145,7 @@ impl Keys {
         a.InsertKeyFrame(0.0, 0.0)?;
         a.InsertKeyFrameWithEasingFunction(1.0, 1.0, &self.paint.c.CreateLinearEasingFunction()?)?;
         a.SetDuration(TimeSpan::from_millis(ms))?;
-        s.filling.StartAnimation(h!("Scale.X"), &a)
+        Ok(s.filling.StartAnimation(h!("Scale.X"), &a)?)
     }
 
     /// One full turn of an icon.
@@ -147,7 +155,7 @@ impl Keys {
         a.InsertKeyFrame(0.0, 0.0)?;
         a.InsertKeyFrameWithEasingFunction(1.0, 360.0, &self.paint.c.CreateLinearEasingFunction()?)?;
         a.SetDuration(TimeSpan::from_millis(ms))?;
-        s.ink.StartAnimation(h!("RotationAngleInDegrees"), &a)
+        Ok(s.ink.StartAnimation(h!("RotationAngleInDegrees"), &a)?)
     }
 }
 

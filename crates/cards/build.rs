@@ -1,1 +1,1 @@
-fn main() { stamp::program("Wincay", None); }
+fn main() { stamp::program("Wincay", true); }

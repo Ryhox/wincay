@@ -1,4 +1,5 @@
 //! How the spots look and move. Sizes and behaviour follow Windows 11's own controls.
+use journal::Result;
 use crate::spot::{Face, Feel, State};
 use crate::ui::*;
 use kit::look::solid;
@@ -31,7 +32,7 @@ impl Face for Flat {
         ui.spring(&self.hover.visual, h!("Opacity"), plate(feel), FX_FAST)?;
         let Some(v) = &self.chosen else { return Ok(()) };
         let on = *state == State::On(true);
-        if first { v.SetOpacity(on as u8 as f32) } else { ui.fade(v, on) }
+        if first { Ok(v.SetOpacity(on as u8 as f32)?) } else { ui.fade(v, on) }
     }
 }
 
@@ -159,7 +160,7 @@ impl Face for Switch {
     fn show(&mut self, ui: &Ui, state: &State, feel: Feel, first: bool) -> Result<()> {
         let on = *state == State::On(true);
         let x = ui.snap(self.on.visual.Offset()?.x + if on { 20.0 } else { 0.0 });
-        let shown = |v: &Visual, yes: bool| if first { v.SetOpacity(yes as u8 as f32) } else { ui.spring(v, h!("Opacity"), yes as u8 as f32, FX) };
+        let shown = |v: &Visual, yes: bool| if first { v.SetOpacity(yes as u8 as f32).map_err(Into::into) } else { ui.spring(v, h!("Opacity"), yes as u8 as f32, FX) };
         shown(&self.on.visual.cast()?, on)?;
         shown(&self.dots[1].visual.cast()?, on)?;
         shown(&self.dots[0].visual.cast()?, !on)?;
@@ -240,7 +241,7 @@ impl Face for Revert {
     fn show(&mut self, ui: &Ui, state: &State, feel: Feel, first: bool) -> Result<()> {
         let there = *state == State::On(true);
         ui.spring(&self.hover.visual, h!("Opacity"), if there { plate(feel) } else { 0.0 }, FX_FAST)?;
-        if first { self.icon.SetOpacity(there as u8 as f32) } else { ui.fade(&self.icon, there) }
+        if first { Ok(self.icon.SetOpacity(there as u8 as f32)?) } else { ui.fade(&self.icon, there) }
     }
 }
 

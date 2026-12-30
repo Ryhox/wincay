@@ -1,5 +1,6 @@
 //! The first start: one scene, one choice, the legal part in plain words. Instead of a tutorial the user switches the
 //! cards once, because trying teaches more than reading.
+use journal::Result;
 use crate::faces::Lock;
 use crate::model::Model;
 use crate::sheet::{Pen, Sheet, arrive};
@@ -9,9 +10,8 @@ use kit::stack::Which;
 use std::cell::Cell;
 use std::rc::Rc;
 use windows::UI::Composition::ContainerVisual;
-use windows::core::*;
 
-pub const DOES: &str = "Wincay puts a window of its own into the taskbar and asks Windows which song is playing. It changes no Windows files, does not touch your games, needs no account and does not go online by itself. If you want the Claude card, it asks the Claude Code on your PC for your plan usage.";
+pub const DOES: &str = "Wincay puts a window of its own into the taskbar and asks Windows which song is playing. It changes no Windows files, does not touch your games, needs no account and collects nothing. It only goes online to look for updates on GitHub, which sees your IP address then, as every website does. You can switch that off. For the Claude card it asks the Claude Code on your PC for your plan usage, and for the downloads card it sees which new files appear and which program writes them. The phone card can only be reached from your own network, and only after you have allowed it.";
 pub const LICENCE: &str = "Free software under the GPL, version 3 or later. It comes without any warranty, so you use it at your own risk.";
 
 /// When each part of the scene begins, in milliseconds. The desktop is there from the start.
@@ -22,7 +22,7 @@ const CHOICE: i64 = 1050;
 /// Width of the choice.
 const TILES: f32 = 490.0;
 /// Height of everything below the picture, to centre the scene in the window.
-pub const TALL: f32 = 330.0;
+pub const TALL: f32 = 446.0;
 
 /// What the user has done so far, and the sentence that belongs to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -34,7 +34,7 @@ impl Step {
     pub fn to(card: Which) -> Self { if card == Which::Claude { Self::Claude } else { Self::Music } }
     fn text(self) -> &'static str {
         match self {
-            Self::Fresh => "Two cards share this place in your taskbar. Pull the card up, or turn the mouse wheel over it.",
+            Self::Fresh => "The cards share this place in your taskbar. Pull the card up, or turn the mouse wheel over it.",
             Self::Claude => "This one shows what Claude Code is doing and how much of your plan is used. Switch back the same way.",
             Self::Music => "This one shows the song that is playing. Its buttons already work.",
         }

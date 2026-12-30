@@ -1,0 +1,33 @@
+# Updates: a program of its own that only runs for seconds, so the part that always runs stays small. The library is
+# what the other programs have to know about it.
+[package]
+name = "update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "wincay-update"
+path = "src/main.rs"
+
+# Makes the files of a release. Only used while releasing, never part of one.
+[[bin]]
+name = "pack"
+path = "src/bin/pack.rs"
+
+[features]
+# Takes the address and the key from the environment, for tests. Never in a release.
+probe = []
+
+[build-dependencies]
+stamp = { path = "../stamp" }
+
+[dependencies]
+journal.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging",
+]

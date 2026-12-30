@@ -1,7 +1,8 @@
 //! A text field while it is being typed in. Windows' own control, so input methods, the clipboard and screen
 //! readers simply work. It exists only as long as someone types.
-use crate::ui::{Rect, Ui};
+use journal::Result;
 use std::cell::Cell;
+use windows::UI::Color;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -25,21 +26,21 @@ thread_local! {
     static COLORS: Cell<(COLORREF, COLORREF, HBRUSH)> = const { Cell::new((COLORREF(0), COLORREF(0), HBRUSH(std::ptr::null_mut()))) };
 }
 
-fn gdi(c: windows::UI::Color) -> COLORREF { COLORREF(c.R as u32 | (c.G as u32) << 8 | (c.B as u32) << 16) }
+fn gdi(c: Color) -> COLORREF { COLORREF(c.R as u32 | (c.G as u32) << 8 | (c.B as u32) << 16) }
 
 impl Edit {
-    /// `r` is the box around it, in DIP of the window.
-    pub fn open(ui: &Ui, parent: HWND, r: Rect, text: &str, name: &str) -> Result<Self> {
-        let px = |v: f32| (v * ui.scale).round() as i32;
+    /// `place` is the box around it: left, top, width and height in DIP of the window. It takes the keyboard at once,
+    /// but it is not seen before `show`. `paper` has to be opaque.
+    pub fn open(parent: HWND, (x, y, w, h): (f32, f32, f32, f32), scale: f32, (ink, paper): (Color, Color), text: &str, name: &str) -> Result<Self> {
+        let px = |v: f32| (v * scale).round() as i32;
         unsafe {
-            let ink = if ui.theme.light { COLORREF(0x1A1A1A) } else { COLORREF(0xFFFFFF) };
-            let paper = gdi(ui.theme.input);
+            let (ink, paper) = (gdi(ink), gdi(paper));
             let back = CreateSolidBrush(paper);
             COLORS.set((ink, paper, back));
             // Layered, because the window itself has no picture of its own that a child could draw into.
             let hwnd = CreateWindowExW(WS_EX_LAYERED, w!("EDIT"), &HSTRING::from(text), WS_CHILD | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-                px(r.x + 9.0), px(r.y + (r.h - 20.0) / 2.0), px(r.w - 18.0), px(20.0), Some(parent), None, None, None)?;
-            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
+                px(x + 9.0), px(y + (h - 20.0) / 2.0), px(w - 18.0), px(20.0), Some(parent), None, None, None)?;
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA)?;
             let mut f = LOGFONTW { lfHeight: -px(14.0), lfWeight: 400, lfQuality: CLEARTYPE_QUALITY, ..Default::default() };
             for (to, c) in f.lfFaceName.iter_mut().zip("Segoe UI Variable Text".encode_utf16()) { *to = c; }
             let font = CreateFontIndirectW(&f);
@@ -63,6 +64,7 @@ impl Edit {
         String::from_utf16_lossy(&t[..n])
     }
 
+    pub fn show(&self) { unsafe { let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 255, LWA_ALPHA); } }
 }
 
 /// Answers WM_CTLCOLOREDIT.

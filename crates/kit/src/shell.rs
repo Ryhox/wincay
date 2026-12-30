@@ -1,5 +1,6 @@
 //! The form of a card: one height, one width, the same corners, a background, and a plate under the mouse. All
 //! cards of a stack are built on this, so their forms cannot differ.
+use journal::Result;
 use crate::draw::Painter;
 use crate::look::Look;
 use crate::spring::*;
@@ -11,9 +12,18 @@ use windows_numerics::{Vector2, Vector3};
 pub const HEIGHT: f32 = 40.0;
 /// Widest card there is.
 pub const WIDEST: f32 = crate::settings::WIDTH.1;
+/// The picture at the left end: the logo, or an icon.
+pub const MARK: f32 = 32.0;
+/// Where the text begins beside a ring and beside a smaller picture, so that the gap is always as wide as on the music card.
+pub const TEXT_X: (f32, f32) = (46.0, 40.0);
+/// Between the text and the buttons, and behind them.
+pub const BESIDE: (f32, f32) = (8.0, 6.0);
 
 pub fn v2(x: f32, y: f32) -> Vector2 { Vector2 { x, y } }
 pub fn v3(x: f32, y: f32) -> Vector3 { Vector3 { x, y, z: 0.0 } }
+
+/// On whole pixels, so that edges stay sharp.
+pub fn whole(v: f32, scale: f32) -> f32 { (v * scale).round() / scale }
 
 /// Cuts a visual to a box with round corners.
 pub fn rounded(c: &Compositor, v: &ContainerVisual, (w, h): (f32, f32), radius: f32) -> Result<CompositionRoundedRectangleGeometry> {
@@ -34,6 +44,18 @@ pub fn bend(m: &Motion, shape: &CompositionRoundedRectangleGeometry, radius: f32
 pub fn only_newest(layers: &VisualCollection) -> Result<()> {
     while layers.Count()? > 1 { layers.Remove(&layers.First()?.Current()?)?; }
     Ok(())
+}
+
+/// Puts a new picture in place of the old one. The caller has to tidy up with `only_newest` once the old one has faded.
+pub fn swap(m: &Motion, on: &ContainerVisual, new: &SpriteVisual, how: Go) -> Result<()> {
+    let layers = on.Children()?;
+    only_newest(&layers)?;
+    if how == Go::Jump { layers.RemoveAll()?; } else {
+        if let Ok(old) = layers.First()?.Current() { m.spring(&old, h!("Opacity"), 0.0, FX_FAST)?; }
+        new.SetOpacity(0.0)?;
+        m.spring(new, h!("Opacity"), 1.0, FX)?;
+    }
+    Ok(layers.InsertAtTop(new)?)
 }
 
 pub struct Shell {
@@ -96,7 +118,7 @@ impl Shell {
             // Nothing above it, so here the old one has to go itself.
             self.paint.motion.spring(&old, h!("Opacity"), 0.0, FX)?;
         }
-        layers.InsertAtTop(&new)
+        Ok(layers.InsertAtTop(&new)?)
     }
 
     /// Forgets the outgoing background once it has faded.

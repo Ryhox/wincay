@@ -1,15 +1,17 @@
 //! The overview above the Claude card: both limits of the plan with their reset times, and every session with what it
 //! does. A click on a session leads to its terminal, and requests can be answered here, where all of them can be read.
+use journal::Result;
 use crate::answers::{self, Answers};
 use crate::draw::Painter;
 use crate::keys::{Dress, Key, Keys, Rack};
-use crate::look::{Face, Font, Look, solid};
+use crate::look::{Face, Font, Look};
 use crate::meter::Gauge;
 use crate::numbers::track;
+use crate::panel::{IN, PAD, Panel, STRONG, TITLE};
 use crate::settings::Settings;
 use crate::shell::{rounded, v2, v3};
 use crate::spring::*;
-use crate::stack::{Act, Pointer};
+use crate::stack::{Act, Pointer, Which};
 use crate::timers::Timers;
 use crate::words::{All, Leads, Listed};
 use std::rc::Rc;
@@ -18,11 +20,6 @@ use windows::UI::Composition::*;
 use windows::core::*;
 
 pub const WIDE: f32 = 340.0;
-/// Around everything, and between the text and the plate under the mouse.
-const PAD: f32 = 8.0;
-const IN: f32 = 2.0 * PAD;
-const TITLE: Font = Font::new(Face::Text, 14.0, 20.0, true);
-const STRONG: Font = Font::new(Face::Small, 12.0, 16.0, true);
 const BAR: f32 = 6.0;
 /// One limit: a line of text, and its bar.
 const LIMIT: f32 = 36.0;
@@ -47,8 +44,7 @@ pub struct Overview {
     scale: f32,
     /// The highest it may be.
     most: f32,
-    pub visual: ContainerVisual,
-    shape: CompositionRoundedRectangleGeometry,
+    pub panel: Panel,
     head: ContainerVisual,
     refresh: Keys,
     bars: [Gauge; 2],
@@ -70,22 +66,20 @@ pub struct Overview {
 impl Overview {
     pub fn new(paint: Rc<Painter>, timers: Timers, settings: &Settings, light: bool, scale: f32, most: f32) -> Result<Self> {
         let c = paint.c.clone();
-        let look = Look::panel(settings, light);
-        let (visual, ground, head, window, list) = (c.CreateContainerVisual()?, c.CreateSpriteVisual()?, c.CreateContainerVisual()?, c.CreateContainerVisual()?, c.CreateContainerVisual()?);
-        let shape = rounded(&c, &visual, (WIDE, 0.0), look.radius)?;
-        ground.SetRelativeSizeAdjustment(v2(1.0, 1.0))?;
-        ground.SetBrush(&c.CreateColorBrushWithColor(solid(look.color))?)?;
+        let look = Look::above(Which::Claude, settings, light);
+        let panel = Panel::new(paint.clone(), look, scale, WIDE)?;
+        let (head, window, list) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         window.SetClip(&c.CreateInsetClip()?)?;
         let mut refresh = Keys::new(paint.clone())?;
-        let turn = Key { ink: "\u{E72C}", font: Font::new(Face::Icon, 12.0, 12.0, false), w: BUTTON, dress: Dress::Bare, on: true };
+        let turn = Key { ink: "\u{E72C}".into(), font: Font::new(Face::Icon, 12.0, 12.0, false), w: BUTTON, dress: Dress::Bare, on: true };
         refresh.set(&[turn], Rack { top: 8.0, high: BUTTON, from: f32::MIN, gap: 0.0 }, &look, scale, true)?;
         refresh.place(WIDE - PAD - BUTTON, Go::Jump)?;
         refresh.show(true, Go::Jump)?;
         window.Children()?.InsertAtTop(&list)?;
-        for v in [ground.cast::<Visual>()?, head.cast()?, window.cast()?, refresh.visual.cast()?] { visual.Children()?.InsertAtTop(&v)?; }
+        for v in [&head, &window, &refresh.visual] { panel.visual.Children()?.InsertAtTop(v)?; }
         let bars = [Gauge::bar(paint.clone(), BAR)?, Gauge::bar(paint.clone(), BAR)?];
         Ok(Self {
-            paint, timers, settings: settings.clone(), look, scale, most, visual, shape, head, refresh, bars, window, list, all: All::default(), rows: vec![], from: 0.0, long: 0.0,
+            paint, timers, settings: settings.clone(), look, scale, most, panel, head, refresh, bars, window, list, all: All::default(), rows: vec![], from: 0.0, long: 0.0,
             scroll: 0.0, mouse: None, hot: None, down: None, asking: false,
         })
     }
@@ -94,22 +88,17 @@ impl Overview {
 
     pub fn asks(&self) -> bool { self.rows.iter().any(|r| r.answers.is_some()) }
 
-    fn text(&self, on: &ContainerVisual, text: &str, font: Font, color: Color, (x, y): (f32, f32), (w, h): (f32, f32)) -> Result<()> {
-        let v = self.paint.label(text, font, color, (w, h), self.scale)?;
-        v.SetOffset(v3(x, y))?;
-        on.Children()?.InsertAtTop(&v)
-    }
+    fn text(&self, on: &ContainerVisual, text: &str, font: Font, color: Color, at: (f32, f32), size: (f32, f32)) -> Result<()> { self.panel.text(on, text, font, color, at, size) }
 
     pub fn set(&mut self, all: All, asking: bool) -> Result<()> {
         if asking && !self.asking { self.turn()?; }
-        self.asking = asking;
-        let first = self.from == 0.0;
-        if first || all.limits != self.all.limits { self.draw_limits(&all)?; }
+        let (first, waited) = (self.from == 0.0, std::mem::replace(&mut self.asking, asking));
+        // Without any numbers it says whether they are still on their way.
+        if first || all.limits != self.all.limits || all.limits.is_empty() && waited != asking { self.draw_limits(&all)?; }
         if first || all.sessions != self.all.sessions { self.draw_sessions(&all.sessions, first)?; }
         self.all = all;
         let h = self.height();
-        self.visual.SetSize(v2(WIDE, h))?;
-        self.shape.SetSize(v2(WIDE, h))?;
+        self.panel.set_height(h)?;
         self.window.SetOffset(v3(0.0, self.from))?;
         self.window.SetSize(v2(WIDE, (h - self.from - PAD).max(0.0)))?;
         self.wheel(0.0)
@@ -120,7 +109,7 @@ impl Overview {
         self.head.Children()?.RemoveAll()?;
         self.text(&self.head, "Plan usage", TITLE, look.text, (IN, 12.0), (200.0, 20.0))?;
         let mut y = 42.0;
-        if all.limits.is_empty() { self.text(&self.head, "Asking Claude Code for it", Font::SMALL, look.quiet, (IN, y), (wide, 16.0))?; y += 24.0; }
+        if all.limits.is_empty() { self.text(&self.head, if self.asking { "Asking Claude Code for it" } else { "Claude Code could not tell it. Is it signed in?" }, Font::SMALL, look.quiet, (IN, y), (wide, 16.0))?; y += 24.0; }
         for (i, (e, reset)) in all.limits.iter().enumerate() {
             let name = self.paint.measure(e.long, STRONG)?.ceil() + 1.0;
             self.text(&self.head, e.long, STRONG, look.text, (IN, y), (name, 16.0))?;
@@ -218,7 +207,7 @@ impl Overview {
         };
         let there = if t.there {
             let mut k = Keys::new(self.paint.clone())?;
-            let key = Key { ink: answers::THERE, font: Font::new(Face::Icon, 12.0, 12.0, false), w: BUTTON, dress: Dress::Strong, on: true };
+            let key = Key { ink: answers::THERE.into(), font: Font::new(Face::Icon, 12.0, 12.0, false), w: BUTTON, dress: Dress::Strong, on: true };
             k.set(&[key], Rack { top: (h - BUTTON) / 2.0, high: BUTTON, from: f32::MIN, gap: 0.0 }, &look, self.scale, true)?;
             k.place(WIDE - IN - BUTTON, Go::Jump)?;
             k.show(true, Go::Jump)?;
@@ -228,21 +217,6 @@ impl Overview {
         if !first { visual.SetOpacity(0.0)?; self.paint.motion.spring(&visual, h!("Opacity"), 1.0, FX)?; }
         self.list.Children()?.InsertAtTop(&visual)?;
         Ok(Row { item, slot, y, h, visual, plate, answers, there })
-    }
-
-    /// Comes up from the taskbar.
-    pub fn open(&self) -> Result<()> {
-        let m = &self.paint.motion;
-        if m.still() { return Ok(()) }
-        self.visual.SetOpacity(0.0)?;
-        self.visual.SetOffset(v3(0.0, 16.0))?;
-        m.spring_from(&self.visual, h!("Opacity"), 1.0, FX, 0, 0.0)?;
-        m.spring_from(&self.visual, h!("Offset.Y"), 0.0, GLIDE, 0, 0.0)
-    }
-
-    pub fn close(&self) -> Result<()> {
-        self.paint.motion.spring(&self.visual, h!("Opacity"), 0.0, FX_FAST)?;
-        self.paint.motion.spring(&self.visual, h!("Offset.Y"), 8.0, QUICK)
     }
 
     fn turn(&self) -> Result<()> {

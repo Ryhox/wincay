@@ -1,5 +1,6 @@
 //! The two buttons that answer a request of Claude: a check to allow it and a cross to deny it. They do not react
 //! for a moment after a request arrives, dangerous ones have to be held, and each request is answered only once.
+use journal::Result;
 use crate::draw::Painter;
 use crate::keys::{Dress, Key, Keys, Rack};
 use crate::look::{Face, Font, Look};
@@ -10,9 +11,8 @@ use crate::words::Ask;
 use claude::line::Answer;
 use std::rc::Rc;
 use windows::UI::Composition::ContainerVisual;
-use windows::core::*;
 
-const SIDE: f32 = 28.0;
+pub const SIDE: f32 = 28.0;
 const GAP: f32 = 4.0;
 /// Width of both buttons.
 pub const WIDE: f32 = 2.0 * SIDE + GAP;
@@ -54,7 +54,7 @@ impl Answers {
         let new = ask.map(|a| a.id) != self.ask.map(|a| a.id);
         if new { self.stop()?; self.cut = false; }
         self.ask = ask;
-        let key = |ink, dress| Key { ink, font: Font::new(Face::Icon, 12.0, 12.0, false), w: SIDE, dress, on: true };
+        let key = |ink: &'static str, dress| Key { ink: ink.into(), font: Font::new(Face::Icon, 12.0, 12.0, false), w: SIDE, dress, on: true };
         let all = ask.map(|a| [key(if a.whole { CHECK } else { THERE }, Dress::Strong), key(CROSS, Dress::Soft)]);
         self.keys.set(all.as_ref().map_or(&[], |a| a), Rack { top: self.top, high: SIDE, from: f32::MIN, gap: GAP }, look, scale, true)?;
         if new && ask.is_some() { self.lock()?; }

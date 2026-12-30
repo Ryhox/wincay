@@ -31,8 +31,12 @@ pub struct View {
     pub news: Option<Moment>,
     /// The session waits in its terminal. The overview has a button that leads there.
     pub waits: bool,
-    /// The card belongs in front of the others.
-    pub front: bool,
+    /// The card belongs in front of the others, because of this.
+    pub front: Option<Moment>,
+    /// It belongs there for a moment. Tells this news from others.
+    pub brief: Option<u64>,
+    /// Somebody works or waits.
+    pub busy: bool,
     /// What the coloured edge tells while the card is behind another one.
     pub edge: Option<Moment>,
     /// At least one session is open.
@@ -52,7 +56,7 @@ pub fn view(s: &Sessions, mind: &mut Attention, set: &Claude, now: u64) -> View 
     let secs = now / 1000;
     let pick = mind.pick(s, set, now);
     let (waiting, all) = s.count();
-    let plan = View { title: "Claude".into(), front: pick.front, edge: pick.edge, open: all > 0, ..used(&s.usage, secs) };
+    let plan = View { title: "Claude".into(), front: pick.front, brief: pick.brief, busy: s.busy(), edge: pick.edge, open: all > 0, ..used(&s.usage, secs) };
     let blocked = s.usage.blocked_until(secs).is_some();
     let tight = set.tight > 0 && [plan.session, plan.week].into_iter().flatten().any(|n| n >= set.tight);
     if let Some(m) = pick.plan {
@@ -60,7 +64,7 @@ pub fn view(s: &Sessions, mind: &mut Attention, set: &Claude, now: u64) -> View 
         return View { line, news: Some(m), ..plan }
     }
     let Some((session, front)) = pick.who else {
-        let (line, news) = if blocked { (REACHED, Some(Moment::Reached)) } else if tight { (TIGHT, Some(Moment::Tight)) } else { (if plan.session.is_some() || plan.week.is_some() { "Plan usage" } else { "Asking for the plan usage" }, None) };
+        let (line, news) = if blocked { (REACHED, Some(Moment::Reached)) } else if tight { (TIGHT, Some(Moment::Tight)) } else { ("Plan usage", None) };
         return View { line: line.into(), news, ..plan }
     };
     if waiting == 0 && all > 1 {
@@ -149,7 +153,7 @@ fn together(s: &Sessions, blocked: bool) -> String {
     let count = |f: fn(&State) -> bool| s.all().iter().filter(|x| f(&x.state)).count();
     let stopped = count(|s| matches!(s, State::Failed(_) | State::LimitStays));
     if blocked && stopped > 0 { return REACHED.into() }
-    let all = [(count(|s| matches!(s, State::Working(_) | State::Background(_))), "working"), (stopped, "stopped"), (count(|s| *s == State::Finished), "finished"), (count(|s| *s == State::Ready), "ready")];
+    let all = [(count(|s| matches!(s, State::Working(_))), "working"), (stopped, "stopped"), (count(|s| matches!(s, State::Finished | State::Background(_))), "finished"), (count(|s| *s == State::Ready), "ready")];
     all.iter().filter(|a| a.0 > 0).map(|(n, what)| format!("{n} {what}")).collect::<Vec<_>>().join(", ")
 }
 
@@ -196,8 +200,8 @@ fn tell(state: &State, set: &Claude, blocked: bool) -> String {
     }
 }
 
-/// The time as Windows writes it for this user, with the day if it is not today.
-fn clock(at: u64, now: u64) -> String {
+/// The time as Windows writes it for this user, with the day if it is not today. In seconds since 1970.
+pub fn clock(at: u64, now: u64) -> String {
     let (Some(t), Some(today)) = (usage::local(at), usage::local(now)) else { return String::new() };
     let time = time(&t);
     if (t.wMonth, t.wDay) == (today.wMonth, today.wDay) { time } else { format!("{} {time}", ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][t.wDayOfWeek as usize % 7]) }
@@ -294,7 +298,7 @@ mod tests {
 
     #[test]
     fn only_what_needs_the_user_comes_to_the_front() {
-        let front: Vec<_> = samples(&Claude::default(), NOW).into_iter().filter(|(_, v)| v.front).map(|s| s.0).collect();
+        let front: Vec<_> = samples(&Claude::default(), NOW).into_iter().filter(|(_, v)| v.front.is_some()).map(|s| s.0).collect();
         assert_eq!(front, ["asks-plain", "asks-risky", "asks-long", "asks-cut", "asks-change", "question", "needs", "limit-over", "signed-out", "not-allowed", "on-hold", "payment", "several-ask"]);
     }
 

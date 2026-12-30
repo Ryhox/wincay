@@ -4,7 +4,7 @@ use kit::settings::Settings;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Model {
     pub settings: Settings,
-    /// Lives in Windows' own list of start-up programs, not in our file.
+    /// A task of Windows, not in our file.
     pub autostart: bool,
     /// Claude Code tells the card what it does. Lives in Claude Code's own settings.
     pub connected: bool,

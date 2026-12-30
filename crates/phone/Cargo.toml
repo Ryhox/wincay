@@ -1,0 +1,24 @@
+# Files from a phone to the PC and back, through a page that every phone can open.
+[package]
+name = "phone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+journal.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The direct way: encryption with Windows' own cryptography, and channels.
+bytes = "1"
+dcsctp = "0.1.18"
+dimpl = { version = "0.9", default-features = false }
+str0m-wincrypto = "0.9"
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_NetworkManagement_WindowsFirewall", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+]

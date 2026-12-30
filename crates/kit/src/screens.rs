@@ -1,4 +1,5 @@
 //! The monitors that are connected, and how to recognise one again after it was unplugged.
+use journal::Part;
 use crate::settings::Id;
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::{ERROR_SUCCESS, LPARAM, RECT};
@@ -47,6 +48,12 @@ pub fn all() -> Vec<Monitor> {
     let mut list: Vec<_> = handles.into_iter().filter_map(|h| read(h, &names)).collect();
     list.sort_by_key(|m| (m.rect.left, m.rect.top));
     list
+}
+
+/// "1920 x 1080 (main), 1080 x 1920", for the log.
+pub fn words(all: &[Monitor]) -> Vec<Part> {
+    let one = |(i, m): (usize, &Monitor)| [Part::Text(if i > 0 { ", " } else { "" }), Part::Size(m.rect.right - m.rect.left, m.rect.bottom - m.rect.top), Part::Text(if m.main { " (main)" } else { "" })];
+    all.iter().enumerate().flat_map(one).collect()
 }
 
 fn read(h: HMONITOR, names: &[(String, String, String)]) -> Option<Monitor> {

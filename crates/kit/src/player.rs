@@ -1,25 +1,36 @@
 //! The music card: cover, title, artist and buttons. It has no window of its own, so the taskbar and the settings
 //! app show the very same card. We set targets; dwm.exe does all the moving.
+use journal::Result;
 use crate::draw::{Painter, Span};
 use crate::keys::{Dress, Key, Keys, Rack};
+use crate::list;
 use crate::lines::{self, Change, Flow, Lines, Row};
 use crate::look::{ALBUM, Face, Font, Look, solid};
 use crate::media::Cmd;
+use crate::backdrop;
 use crate::place::{self, TEXT_X};
-use crate::settings::{Arrange, Background, Music, Scroll, Settings};
+use crate::settings::{Arrange, Background, Badge, Click, Music, Scroll, Settings};
 use crate::shell::{HEIGHT, Shell, bend, only_newest, rounded, v2, v3};
 use crate::song::{Cover, Song};
 use crate::spring::*;
-use crate::stack::{Act, Pointer};
+use crate::stack::{Act, Pointer, Which};
 use crate::timers::Timers;
 use std::rc::Rc;
 use std::time::Instant;
+use windows::UI::Color;
 use windows::UI::Composition::*;
 use windows::core::*;
 
-const ICONS: [&str; 3] = ["\u{F8AC}", "\u{F5B0}", "\u{F8AD}"];
-const PAUSE: &str = "\u{F8AE}";
-const NOTE: &str = "\u{EC4F}";
+pub const PREVIOUS: &str = "\u{F8AC}";
+pub const PLAY: &str = "\u{F5B0}";
+pub const PAUSE: &str = "\u{F8AE}";
+pub const NEXT: &str = "\u{F8AD}";
+pub const NOTE: &str = "\u{EC4F}";
+
+/// The icon of the app on the corner of the cover, and how far it reaches over its edge.
+const APP: f32 = 16.0;
+const OVER: f32 = 2.0;
+const AT: f32 = 4.0 + ALBUM + OVER - APP;
 
 const SETTLE: usize = 0;
 const EXPECT: usize = 1;
@@ -38,6 +49,8 @@ pub struct Player {
     shell: Shell,
     art: ContainerVisual,
     art_shape: CompositionRoundedRectangleGeometry,
+    /// Where the music comes from, while something else could be shown as well.
+    app: ContainerVisual,
     lines: Lines,
     keys: Keys,
     width: f32,
@@ -56,7 +69,7 @@ pub struct Player {
     expected: Option<bool>,
 }
 
-fn flow(m: &Music, playing: bool) -> Flow { Flow { always: m.scroll == Scroll::Always && playing, pace: m.pace, rest: m.rest } }
+pub fn flow(m: &Music, playing: bool) -> Flow { Flow { always: m.scroll == Scroll::Always && playing, pace: m.pace, rest: m.rest } }
 
 impl Player {
     pub fn new(paint: Rc<Painter>, timers: Timers, s: &Settings, light: bool, scale: f32) -> Result<Self> {
@@ -67,12 +80,17 @@ impl Player {
         art.SetSize(v2(ALBUM, ALBUM))?;
         art.SetOffset(v3(4.0, 4.0))?;
         let art_shape = rounded(&c, &art, (ALBUM, ALBUM), look.album)?;
+        let app = c.CreateContainerVisual()?;
+        app.SetSize(v2(APP, APP))?;
+        app.SetOffset(v3(AT, AT))?;
+        app.SetCenterPoint(v3(APP / 2.0, APP / 2.0))?;
+        app.SetOpacity(0.0)?;
         let lines = Lines::new(paint.clone(), timers.from(LINES), flow(&s.music, false))?;
         lines.visual.SetOffset(v3(TEXT_X, 0.0))?;
         let keys = Keys::new(paint.clone())?;
-        shell.fill(&[art.cast()?, lines.visual.cast()?, keys.visual.cast()?])?;
+        shell.fill(&[art.cast()?, app.cast()?, lines.visual.cast()?, keys.visual.cast()?])?;
         let mut player = Self {
-            paint, timers, widest: s.form.width, music: s.music.clone(), look, scale, shell, art, art_shape, lines, keys, width: 0.0, text: 0.0, area: 0.0, pending: None,
+            paint, timers, widest: s.form.width, music: s.music.clone(), look, scale, shell, art, art_shape, app, lines, keys, width: 0.0, text: 0.0, area: 0.0, pending: None,
             song: None, away: false, hover: false, skipped: None, expected: None,
         };
         player.draw_keys(true)?;
@@ -81,6 +99,9 @@ impl Player {
     }
 
     pub fn visual(&self) -> &ContainerVisual { &self.shell.body }
+    pub fn set_seen(&mut self, on: bool) -> Result<()> { self.lines.set_seen(on) }
+    /// Music never has news.
+    pub fn mark(&self) -> Option<(&ContainerVisual, f32)> { None }
 
     /// The width it would like. 0: there is nothing to show.
     pub fn wants(&self, room: f32) -> f32 { if self.song.is_none() || self.away { 0.0 } else { place::layout(room, self.text, self.music.buttons, self.music.arrange).width } }
@@ -105,6 +126,7 @@ impl Player {
         self.draw_keys(true)?;
         self.art.Children()?.RemoveAll()?;
         self.draw_art()?;
+        self.draw_app(None)?;
         self.draw_ground()
     }
 
@@ -118,6 +140,7 @@ impl Player {
         self.draw_keys(look != was)?;
         if (look.tile, look.quiet) != (was.tile, was.quiet) && !matches!(self.song.as_ref().map(|s| &s.cover), Some(Cover::Ready(_))) { self.draw_art()?; }
         if (look.background, look.color) != (was.background, was.color) || light != was.light || wider { self.draw_ground()?; }
+        if self.music.badge != old.badge || (look.color, look.tile, look.text) != (was.color, was.tile, was.text) { let had = self.song.as_ref().is_some_and(|s| shows_app(s, &old)); self.draw_app(Some(had))?; }
         self.lines.flow = flow(&self.music, self.playing());
         if (look.title, look.text, look.quiet) != (was.title, was.text, was.quiet) || self.music.artist != old.artist || self.music.arrange != old.arrange || self.music.pace != old.pace { self.measure()?; self.pending.get_or_insert(Change::Refit); }
         else if (self.music.scroll, self.music.rest) != (old.scroll, old.rest) { self.lines.scroll()?; }
@@ -125,18 +148,27 @@ impl Player {
         Ok(())
     }
 
-    fn playing(&self) -> bool { self.song.as_ref().is_some_and(|s| s.playing) }
+    pub fn playing(&self) -> bool { self.song.as_ref().is_some_and(|s| s.playing) }
 
     fn draw_keys(&mut self, all: bool) -> Result<()> {
         let b = self.music.buttons;
         let icon = Font::new(Face::Icon, b.icon(), b.icon(), false);
         let can = self.song.as_ref().map_or([true; 3], |s| [s.can_previous, s.can_toggle, s.can_next]);
-        let key = |i: usize| Key { ink: if i == 1 && self.playing() { PAUSE } else { ICONS[i] }, font: icon, w: b.side(), dress: Dress::Bare, on: can[i] };
+        let key = |i: usize| Key { ink: [PREVIOUS, if self.playing() { PAUSE } else { PLAY }, NEXT][i].into(), font: icon, w: b.side(), dress: Dress::Bare, on: can[i] };
         let rack = match self.music.arrange {
             Arrange::Beside => Rack { top: (HEIGHT - b.side()) / 2.0, high: b.side(), from: f32::MIN, gap: 0.0 },
             Arrange::Below => Rack { top: 20.0, high: 18.0, from: 19.0, gap: 0.0 },
         };
         self.keys.set(&[key(0), key(1), key(2)], rack, &self.look, self.scale, all)
+    }
+
+    /// The colour of the card at its right end. None: it has no background.
+    pub fn end_color(&self) -> Option<Color> {
+        match (self.look.background, self.song.as_ref().map(|s| &s.cover)) {
+            (Background::Own, _) => Some(solid(self.look.color)),
+            (kind @ (Background::Cover | Background::CoverColor), Some(Cover::Ready(p))) => backdrop::paint(kind, p, self.look.light, 24, 1).as_chunks::<4>().0.last().map(|&[b, g, r, _]| Color { A: 255, R: r, G: g, B: b }),
+            _ => None,
+        }
     }
 
     fn draw_ground(&self) -> Result<()> {
@@ -152,6 +184,22 @@ impl Player {
         if let Some(Cover::Ready(p)) = self.song.as_ref().map(|s| &s.cover) { return self.change_art(self.paint.picture(p, ALBUM, self.scale)?.cast()?, None) }
         let note = self.paint.text(NOTE, Font::ICON, self.look.quiet, (ALBUM, ALBUM), self.scale)?;
         self.change_art(self.paint.c.CreateColorBrushWithColor(self.look.tile)?.cast()?, Some(note))
+    }
+
+    /// `had`: whether the icon was there before. Without it nothing moves.
+    fn draw_app(&self, had: Option<bool>) -> Result<()> {
+        let song = self.song.as_ref().filter(|s| shows_app(s, &self.music));
+        if let Some(s) = song {
+            let layers = self.app.Children()?;
+            layers.RemoveAll()?;
+            layers.InsertAtTop(&list::icon(&self.paint, &s.icon, &self.look, APP, self.scale)?)?;
+        }
+        let (on, m) = (song.is_some(), &self.paint.motion);
+        if had == Some(on) { return Ok(()) }
+        let how = if had.is_some() { Go::Glide(0.0) } else { Go::Jump };
+        m.go(&self.app, h!("Opacity"), on as u8 as f32, FX, how)?;
+        for axis in [h!("Scale.X"), h!("Scale.Y")] { m.go(&self.app, axis, if on { 1.0 } else { 0.6 }, GLIDE, how)?; }
+        Ok(())
     }
 
     fn change_art(&self, brush: CompositionBrush, note: Option<CompositionSurfaceBrush>) -> Result<()> {
@@ -184,12 +232,14 @@ impl Player {
         if self.song.is_none() || self.playing() || self.music.paused == 0 || self.away { self.timers.stop(PAUSED) } else { self.timers.set(PAUSED, self.music.paused * 60_000) }
     }
 
-    pub fn set_song(&mut self, song: Option<Song>) -> Result<()> {
-        let Some(mut new) = song else { self.song = None; return Ok(()) };
+    /// Says whether another song has begun.
+    pub fn set_song(&mut self, song: Option<Song>) -> Result<bool> {
+        let Some(mut new) = song else { self.song = None; return Ok(false) };
         if let Some(playing) = self.expected { new.playing = playing; }
         let old = self.song.replace(new.clone());
         let changed = |f: fn(&Song, &Song) -> bool| old.as_ref().is_none_or(|o| f(o, &new));
-        if changed(|a, b| (&a.key.title, &a.key.artist) != (&b.key.title, &b.key.artist)) {
+        let other = changed(|a, b| (&a.key.title, &a.key.artist) != (&b.key.title, &b.key.artist));
+        if other {
             let side = self.skipped.take().filter(|(_, t)| t.elapsed().as_secs() < 3).map_or(0.0, |(d, _)| d);
             self.pending = Some(if old.is_some() { Change::New(side) } else { Change::First });
             self.measure()?;
@@ -199,6 +249,8 @@ impl Player {
             self.draw_art()?;
             self.draw_ground()?;
         }
+        let had = old.as_ref().map(|o| shows_app(o, &self.music));
+        if had != Some(shows_app(&new, &self.music)) || changed(|a, b| a.icon != b.icon) { self.draw_app(had)?; }
         if changed(|a, b| a.playing != b.playing) {
             self.paint.motion.spring(&self.art, h!("Opacity"), if new.playing { 1.0 } else { 0.55 }, FX)?;
             if new.playing { self.away = false; }
@@ -206,7 +258,8 @@ impl Player {
             self.lines.scroll()?;
             self.wait_for_music();
         }
-        self.draw_keys(false)
+        self.draw_keys(false)?;
+        Ok(other && old.is_some() && new.playing)
     }
 
     pub fn leave(&mut self) -> Result<()> {
@@ -252,7 +305,7 @@ impl Player {
                 self.keys.press(None)?;
                 return match (down, at) {
                     (Some(d), Some(i)) if d == i => Ok(self.command([Cmd::Previous, Cmd::Toggle, Cmd::Next][i])?.map(Act::Music)),
-                    // Beside the buttons: to where the music comes from.
+                    (None, None) if self.music.click == Click::Player || self.on_app(x, y) => Ok(self.song.is_some().then_some(Act::Above(Which::Music))),
                     (None, None) => Ok(self.song.as_ref().map(|s| Act::Source { app: s.key.app.clone(), title: s.key.title.clone() })),
                     _ => Ok(None),
                 }
@@ -261,6 +314,8 @@ impl Player {
         }
         Ok(None)
     }
+
+    fn on_app(&self, x: f32, y: f32) -> bool { [x, y].iter().all(|v| (AT..AT + APP).contains(v)) && self.song.as_ref().is_some_and(|s| shows_app(s, &self.music)) }
 
     pub fn timer(&mut self, id: usize) -> Result<Option<Act>> {
         if id >= LINES { self.lines.timer(id - LINES)?; return Ok(None) }
@@ -274,6 +329,8 @@ impl Player {
         Ok(None)
     }
 }
+
+fn shows_app(s: &Song, m: &Music) -> bool { match m.badge { Badge::Always => true, Badge::Several => !s.others.is_empty(), Badge::Never => false } }
 
 fn rows<'a>(s: &'a Song, m: &Music, look: &Look) -> Vec<Row<'a>> {
     let title = Span { text: &s.key.title, font: look.title, color: look.text };

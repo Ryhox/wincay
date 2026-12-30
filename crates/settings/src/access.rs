@@ -119,8 +119,8 @@ impl Item {
     fn state(&self) -> Result<State> { self.ask(|a, i| Ok((a.spots[i].get)(&a.model))) }
 
     /// Does something and passes on what changed.
-    fn act(&self, f: impl FnOnce(&mut App, usize) -> Result<()>) -> Result<()> {
-        self.ask(f)?;
+    fn act(&self, f: impl FnOnce(&mut App, usize) -> journal::Result<()>) -> Result<()> {
+        self.ask(|a, i| Ok(f(a, i)?))?;
         tell(self.window.get());
         Ok(())
     }

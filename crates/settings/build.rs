@@ -1,1 +1,1 @@
-fn main() { stamp::program("Wincay Settings", Some("settings.manifest")); }
+fn main() { stamp::program("Wincay Settings", true); }

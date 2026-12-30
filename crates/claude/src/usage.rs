@@ -43,6 +43,16 @@ impl Usage {
         Some(Self { session: window("five_hour"), week: window("seven_day") }).filter(|u| *u != Self::default())
     }
 
+    /// For the line below the input field in the terminal.
+    pub fn line(&self, now: u64) -> String {
+        match (self.session.map(|w| w.percent(now)), self.week.map(|w| w.percent(now))) {
+            (Some(s), Some(w)) => format!("Session {s}%, week {w}%"),
+            (Some(s), None) => format!("Session {s}%"),
+            (None, Some(w)) => format!("Week {w}%"),
+            (None, None) => String::new(),
+        }
+    }
+
     /// Takes over what is new. A limit that is not mentioned keeps its numbers.
     pub fn renew(&mut self, new: Self) { (self.session, self.week) = (new.session.or(self.session), new.week.or(self.week)); }
 
@@ -89,7 +99,8 @@ fn read(text: &str, now: u64) -> Option<Usage> {
     Some(Usage { session: window("Current session").or_else(|| left_out().then_some(Window::UNUSED)), week }).filter(|u| *u != Usage::default())
 }
 
-/// "Dec 27, 8pm (Europe/Rome)", "Dec 27, 8:30pm" or "8pm". Claude Code uses this PC's time zone, and so do we.
+/// "Dec 27, 8pm (Europe/Rome)", "Dec 27, 8:30pm", "8pm", or "Jan 5, 2027, 5pm" if it is in another year. Claude Code
+/// uses this PC's time zone, and so do we.
 fn moment(s: &str, now: u64) -> Option<u64> {
     let s = s.split(" (").next()?.trim().to_lowercase();
     let (date, time) = match s.rsplit_once([',', ' ']) { Some((d, t)) => (Some(d.trim().trim_end_matches(" at").trim_end_matches(',')), t.trim()), None => (None, s.as_str()) };
@@ -103,8 +114,10 @@ fn moment(s: &str, now: u64) -> Option<u64> {
         Some(d) => {
             let (name, day) = d.split_once(' ')?;
             let month = 1 + ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].iter().position(|m| name.starts_with(m))? as u16;
-            // There is no year in it. A reset is never far away, so take the one closest to now.
-            (year - 1..=year + 1).filter_map(|y| at(y, month, day.parse().ok()?)).min_by_key(|t| t.abs_diff(now))
+            let (day, told) = match day.split_once(',') { Some((d, y)) => (d, Some(y.trim().parse().ok()?)), None => (day, None) };
+            let day = day.trim().parse().ok()?;
+            // Mostly there is no year in it. A reset is never far away, so take the one closest to now.
+            told.map_or(year - 1..=year + 1, |y| y..=y).filter_map(|y| at(y, month, day)).min_by_key(|t| t.abs_diff(now))
         }
         // Today or tomorrow. Counting from the first of January keeps clear of month ends.
         None => (0..2).map(|d| now + d * DAY).find_map(|t| { let (y, mo, da) = local_day(t)?; at(y, mo, da).filter(|t| *t > now) }),
@@ -144,6 +157,14 @@ mod tests {
         assert_eq!(u.session.unwrap().percent(at(2026, 12, 27, 20, 0)), 0);
     }
 
+    /// Recorded on 2026-12-29. The year is only there when the reset is in another one.
+    #[test]
+    fn a_week_that_ends_next_year() {
+        let now = at(2026, 12, 29, 19, 18);
+        let u = read("Current session: 66% used · 2h 18m of 5h · resets Dec 29, 10pm (Europe/Rome)\nCurrent week (all models): 9% used · day 1 of 7 · resets Jan 5, 2027, 5pm (Europe/Rome)", now).unwrap();
+        assert_eq!(u, Usage { session: Some(Window::new(66, at(2026, 12, 29, 22, 0))), week: Some(Window::new(9, at(2027, 1, 5, 17, 0))) });
+    }
+
     #[test]
     fn a_session_that_has_not_begun_is_at_zero() {
         let now = at(2026, 12, 27, 17, 53);
@@ -152,6 +173,7 @@ mod tests {
         assert_eq!([session("Current session: 0% used"), session(""), session("Current session: 5% used"), session("Session (5 h): 12% used")], [Some(0), Some(0), None, None]);
         let live = Usage::live(&serde_json::json!({ "five_hour": { "used_percentage": 0, "resets_at": null }, "seven_day": { "used_percentage": 91, "resets_at": now + 60 } })).unwrap();
         assert_eq!((live.session.unwrap().percent(now), live.next_reset(now)), (0, Some(now + 60)));
+        assert_eq!((live.line(now), Usage { session: None, ..live }.line(now)), ("Session 0%, week 91%".into(), "Week 91%".into()));
     }
 
     #[test]
@@ -162,7 +184,9 @@ mod tests {
         assert_eq!(moment("12am", now), Some(at(2027, 1, 1, 0, 0)));
         assert_eq!(moment("11:45pm", now), Some(at(2026, 12, 31, 23, 45)));
         assert_eq!(moment("Jan 3 at 12pm", now), Some(at(2027, 1, 3, 12, 0)));
-        for s in ["", "soon", "Dec 27", "Foo 3, 8pm", "13pm", "8:75am", "Dec x, 8pm"] { assert_eq!(moment(s, now), None, "{s}"); }
+        assert_eq!(moment("Jan 5, 2027, 5pm (Europe/Rome)", now), Some(at(2027, 1, 5, 17, 0)));
+        assert_eq!(moment("Jan 5, 2027 at 5:30pm", now), Some(at(2027, 1, 5, 17, 30)));
+        for s in ["Jan 5, soon, 5pm", "", "soon", "Dec 27", "Foo 3, 8pm", "13pm", "8:75am", "Dec x, 8pm"] { assert_eq!(moment(s, now), None, "{s}"); }
     }
 
     #[test]

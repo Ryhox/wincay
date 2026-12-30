@@ -2,7 +2,8 @@
 //! screen readers all work with the same list, so none of them can miss something.
 use crate::model::Model;
 use crate::ui::{Rect, Ui};
-use windows::core::Result;
+use kit::shortcut::Shortcut;
+use journal::Result;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Role { Button, Switch, Choice, Check, Slider, Tab, Field, Heading, Text }
@@ -19,7 +20,14 @@ pub enum State {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Page { Welcome, Overview, Music, Claude, General }
+pub enum Page { Welcome, Overview,
+    /// What all cards share.
+    Cards, Music, Claude, Timer, Downloads, Phone, General }
+
+impl Page {
+    /// It is about one card, so it has the preview, a switch and a reset button.
+    pub fn is_card(self) -> bool { matches!(self, Self::Music | Self::Claude | Self::Timer | Self::Downloads | Self::Phone) }
+}
 
 /// Which layer of the window a spot lies on. Its rectangle counts from that layer's corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +53,21 @@ pub enum Go {
     Start,
     Licence,
     Credits,
+    /// Opens the problem log, or copies it.
+    ShowLog,
+    CopyLog,
+    /// Asks for a new version, puts it in, or opens the page it can be downloaded from.
+    Search,
+    Update,
+    Get,
+    /// Lets the user pick the folder the page is about.
+    Folder,
+    /// Shows the code that connects a phone, above the cards.
+    Code,
+    /// Every phone has to scan a new code.
+    Forget,
+    /// Anthropic's page about installing Claude Code.
+    Install,
 }
 
 /// Changes the settings.
@@ -53,6 +76,8 @@ pub type Change = Box<dyn Fn(&mut Model)>;
 pub type Slide = Box<dyn Fn(&mut Model, f32)>;
 /// Takes what was typed. False: not understood, so nothing changes.
 pub type Take = Box<dyn Fn(&mut Model, &str) -> bool>;
+/// Takes a keyboard shortcut. None: there is to be none.
+pub type Keys = Box<dyn Fn(&mut Model, Option<Shortcut>)>;
 
 pub enum Act {
     Go(Go),
@@ -60,6 +85,8 @@ pub enum Act {
     /// The number is one step with the arrow keys.
     Slide(Slide, f32),
     Type(Take),
+    /// Waits for a keyboard shortcut to be pressed.
+    Keys(Keys),
     /// Opens the search field.
     Search,
     /// Only to read.
@@ -93,6 +120,8 @@ pub struct Spot {
     /// Belongs to the rows there that are only shown while a setting asks for them.
     pub extra: bool,
     pub get: Box<dyn Fn(&Model) -> State>,
+    /// Shown in place of the state while it waits for keys: what to do, or why they cannot be used.
+    pub says: Option<&'static str>,
     pub act: Act,
     pub face: Box<dyn Face>,
     shown: Option<(State, Feel)>,
@@ -100,7 +129,7 @@ pub struct Spot {
 
 impl Spot {
     pub fn new(name: impl Into<String>, role: Role, layer: Layer, group: usize, rect: Rect, act: Act, face: impl Face + 'static) -> Self {
-        Self { name: name.into(), help: String::new(), role, layer, group, rect, after: 0, inside: None, extra: false, get: Box::new(|_| State::Plain), act, face: Box::new(face), shown: None }
+        Self { name: name.into(), help: String::new(), role, layer, group, rect, after: 0, inside: None, extra: false, get: Box::new(|_| State::Plain), says: None, act, face: Box::new(face), shown: None }
     }
 
     pub fn state(mut self, get: impl Fn(&Model) -> State + 'static) -> Self { self.get = Box::new(get); self }
@@ -113,7 +142,7 @@ impl Spot {
 
     /// True: the state is not what it was before.
     pub fn show(&mut self, ui: &Ui, m: &Model, feel: Feel) -> Result<bool> {
-        let now = ((self.get)(m), feel);
+        let now = (self.says.map_or_else(|| (self.get)(m), |s| State::Text(s.into())), feel);
         if self.shown.as_ref() == Some(&now) { return Ok(false) }
         self.face.show(ui, &now.0, feel, self.shown.is_none())?;
         let new = self.shown.as_ref().is_some_and(|s| s.0 != now.0);

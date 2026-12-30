@@ -1,6 +1,7 @@
 //! Colours, fonts and shapes of a card, worked out from the settings. Plain arithmetic, no Windows calls.
 use crate::backdrop::{linear, luminance};
 use crate::settings::{Album, Background, Form, Ground, Kind, Rgb, Settings};
+use crate::turn::Which;
 use windows::UI::Color;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +32,8 @@ pub const ALBUM: f32 = 32.0;
 
 /// Opacity of the plate under the mouse on a colour the user picked.
 const HOVER: u8 = 20;
+/// Strongest opacity of a colour behind text.
+const WASH: u8 = 120;
 
 /// A colour seen through another one.
 fn over(under: [u8; 3], top: Color) -> [u8; 3] {
@@ -45,6 +48,17 @@ fn shift(Rgb(c): Rgb, darker: bool, good: impl Fn(f32) -> bool) -> Color {
     let end = if darker { 0.0 } else { 255.0 };
     let at = |t: f32| c.map(|v| (v as f32 + (end - v as f32) * t).round() as u8);
     solid(Rgb((0..=50).map(|i| at(i as f32 / 50.0)).find(|c| good(luminance(c.map(linear)))).unwrap_or(at(1.0))))
+}
+
+/// What a card lies on.
+fn ground(w: Which, s: &Settings) -> (Ground, Rgb) {
+    match w {
+        Which::Music => (Ground::Grey, s.music.color),
+        Which::Claude => (s.claude.ground, s.claude.back),
+        Which::Timer => (s.timer.ground, s.timer.back),
+        Which::Downloads => (s.downloads.ground, s.downloads.back),
+        Which::Phone => (s.phone.ground, s.phone.back),
+    }
 }
 
 /// Everything that differs between two cards, as data.
@@ -81,22 +95,46 @@ impl Look {
         }
     }
 
-    pub fn claude(s: &Settings, light: bool) -> Self {
-        let base = Self::plain(&s.form, light);
-        let color = match s.claude.ground { Ground::None => return base, Ground::Grey if light => Rgb([0xFA, 0xF9, 0xF5]), Ground::Grey => Rgb([0x30, 0x30, 0x2E]), Ground::Own => s.claude.back };
+    pub fn claude(s: &Settings, light: bool) -> Self { Self::lying_on(&s.form, s.claude.ground, s.claude.back, light) }
+    pub fn timer(s: &Settings, light: bool) -> Self { Self::lying_on(&s.form, s.timer.ground, s.timer.back, light) }
+
+    pub fn downloads(s: &Settings, light: bool) -> Self { Self::lying_on(&s.form, s.downloads.ground, s.downloads.back, light) }
+    pub fn phone(s: &Settings, light: bool) -> Self { Self::lying_on(&s.form, s.phone.ground, s.phone.back, light) }
+
+    pub fn of(w: Which, s: &Settings, light: bool) -> Self { match w { Which::Music => Self::music(s, light), Which::Claude => Self::claude(s, light), Which::Timer => Self::timer(s, light), Which::Downloads => Self::downloads(s, light), Which::Phone => Self::phone(s, light) } }
+
+    fn lying_on(form: &Form, ground: Ground, own: Rgb, light: bool) -> Self {
+        let base = Self::plain(form, light);
+        let color = match ground { Ground::None => return base, Ground::Grey if light => Rgb([0xFA, 0xF9, 0xF5]), Ground::Grey => Rgb([0x30, 0x30, 0x2E]), Ground::Own => own };
         Self { background: Background::Own, color, ..base }.on(color.0)
     }
 
-    /// The overview above the Claude card. It lies over other windows, so it always has a colour.
-    pub fn panel(s: &Settings, light: bool) -> Self {
-        let mut s = s.clone();
-        if s.claude.ground == Ground::None { s.claude.ground = Ground::Grey; }
-        let l = Self::claude(&s, light);
-        Self { radius: if s.form.kind == Kind::Windows { 8.0 } else { l.radius.min(16.0) }, ..l }
+    /// The round piece beside the card that stands for `w`. It has the colour of that card, and always one.
+    pub fn sign(w: Which, s: &Settings, light: bool) -> Self {
+        let (ground, own) = ground(w, s);
+        Self::lying_on(&s.form, if ground == Ground::None { Ground::Grey } else { ground }, own, light)
+    }
+
+    /// The window above this card.
+    pub fn above(w: Which, s: &Settings, light: bool) -> Self { let (ground, own) = ground(w, s); Self::panel(&s.form, ground, own, light) }
+
+    /// The window above a card. It lies over other windows, so it always has a colour.
+    pub fn panel(form: &Form, ground: Ground, own: Rgb, light: bool) -> Self {
+        let l = Self::lying_on(form, if ground == Ground::None { Ground::Grey } else { ground }, own, light);
+        Self { radius: if form.kind == Kind::Windows { 8.0 } else { l.radius.min(16.0) }, ..l }
+    }
+
+    /// The small player above the music card, with the same background as the card.
+    pub fn deck(s: &Settings, light: bool) -> Self {
+        let (m, card) = (&s.music, Self::music(s, light));
+        let panel = Self::panel(&s.form, if m.background == Background::Own { Ground::Own } else { Ground::Grey }, m.color, light);
+        // The cover fits the corners of this window, not those of the card.
+        let album = panel.inner_radius.min(8.0);
+        if matches!(m.background, Background::Cover | Background::CoverColor) { Self { background: m.background, text: card.text, quiet: card.quiet, album, ..panel } } else { Self { album, ..panel } }
     }
 
     /// Straight on the taskbar.
-    fn plain(form: &Form, light: bool) -> Self {
+    pub fn plain(form: &Form, light: bool) -> Self {
         let ink = |dark: Color, bright: Color| if light { dark } else { bright };
         let both = Self {
             light, background: Background::None, color: Rgb([0; 3]), radius: form.roundness, inner_radius: (form.roundness - 4.0).max(0.0), album: 0.0, title: Font::new(Face::Text, 14.0, 18.0, true),
@@ -112,6 +150,12 @@ impl Look {
         }
     }
 
+    /// Ink and paper of a field to type in. Both are opaque, because Windows draws it.
+    pub fn field(&self) -> (Color, Color) {
+        let paper = over(self.ground(), Color { A: 24, ..self.text });
+        (solid(Rgb(over(paper, self.text))), solid(Rgb(paper)))
+    }
+
     /// What lies under everything. Without a background that is the taskbar, whose colour we can only assume.
     fn ground(&self) -> [u8; 3] { match self.background { Background::Own => self.color.0, _ if self.light => [0xEE; 3], _ => [0x20; 3] } }
 
@@ -121,6 +165,16 @@ impl Look {
     /// Any colour, moved just far enough to be seen as a line on this card (3:1), or to be read as text (4.5:1).
     pub fn line(&self, c: Rgb) -> Color { self.seen(c, 3.0) }
     pub fn ink(&self, c: Rgb) -> Color { self.seen(c, 4.6) }
+
+    /// A colour for an area that lies behind the text: as strong as the text allows, with and without the mouse on the card.
+    pub fn wash(&self, c: Rgb) -> Color {
+        let at = |a: u8| Color { A: a, ..solid(c) };
+        let readable = |a: &u8| {
+            let area = over(self.ground(), at(*a));
+            [area, over(area, self.hover)].iter().all(|u| [self.text, self.quiet].iter().all(|ink| contrast(luminance(over(*u, *ink).map(linear)), luminance(u.map(linear))) >= 4.5))
+        };
+        at((0..=WASH).rev().step_by(4).find(readable).unwrap_or(0))
+    }
 
     fn seen(&self, c: Rgb, enough: f32) -> Color {
         let g = luminance(self.ground().map(linear));
@@ -166,6 +220,20 @@ mod tests {
                     let k = contrast(lum(ink), luminance(back.map(linear)));
                     assert!(k >= 4.5, "{k:.2} for {:02X} on {back:?}", ink.R);
                 }
+            }
+        }
+    }
+
+    /// The timer card that runs empty: its text can be read on the full part and on the empty one.
+    #[test]
+    fn readable_on_every_filling() {
+        for c in every_colour() {
+            for (light, kind) in [(false, Kind::Own), (true, Kind::Own), (false, Kind::Windows), (true, Kind::Windows)] {
+                let mut s = Settings::default();
+                s.form.kind = kind;
+                let l = Look::timer(&s, light);
+                let area = over(l.ground(), l.wash(Rgb(c)));
+                for ink in [l.text, l.quiet] { assert!(contrast(luminance(over(area, ink).map(linear)), luminance(area.map(linear))) >= 4.5, "{c:?} {light} {kind:?}"); }
             }
         }
     }

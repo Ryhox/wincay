@@ -9,7 +9,7 @@ pub enum State {
     /// With what it is doing, if Claude said so.
     Working(String),
     Finished,
-    /// Finished its turn, but this many things still run in the background.
+    /// Finished its turn as well, but this many things still run in the background. They may run for hours, like a server.
     Background(usize),
     /// Asks something in the terminal. The question, if we know it.
     Question(String),
@@ -94,10 +94,15 @@ impl Sessions {
         if matches!(state, State::Ready | State::Finished | State::Failed(_)) { self.open.retain(|o| o.session != s.id || o.since > r.at); }
         s.newest = r.at;
         s.helper_asks = r.helper && asks;
-        if std::mem::discriminant(&state) != std::mem::discriminant(&s.state) { s.since = r.at; }
+        // Every end of a turn is a new one. After a background task Claude may go on and finish again without a word in between.
+        let ends = matches!(state, State::Finished | State::Background(_));
+        if ends || std::mem::discriminant(&state) != std::mem::discriminant(&s.state) { s.since = r.at; }
         s.state = state;
         None
     }
+
+    /// Somebody works, or waits for the user.
+    pub fn busy(&self) -> bool { !self.open.is_empty() || self.list.iter().any(|s| s.needs_user() || matches!(s.state, State::Working(_))) }
 
     pub fn is_open(&self, id: u64) -> bool { self.open.iter().any(|o| o.id == id) }
 
@@ -242,6 +247,13 @@ mod tests {
         for id in ["b", "c"] { s.take(Report { folder: "C:/code/a/".into(), ..report(id, 2, Event::Working) }); }
         s.take(Report { title: Some("Fix the login".into()), ..report("c", 3, Event::Working) });
         assert_eq!(s.all().iter().map(|x| s.name(x)).collect::<Vec<_>>(), ["a", "a 2", "Fix the login"]);
+    }
+
+    #[test]
+    fn every_end_of_a_turn_is_a_new_one() {
+        let mut s = many(&[("a", 1, Event::Finished { background: 2 })]);
+        assert!(!s.busy(), "its turn is over");
+        for (at, background) in [(5, 2), (9, 1), (12, 0), (15, 0)] { s.take(report("a", at, Event::Finished { background })); assert_eq!(s.all()[0].since, at); }
     }
 
     #[test]
